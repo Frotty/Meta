@@ -3,17 +3,21 @@ package de.fatox.meta.ui.components
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.actions.Actions
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.onClick
+import de.fatox.meta.injection.MetaInject.Companion.injectOrNull
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.MetaColor
 import de.fatox.meta.ui.MetaControlSize
+import de.fatox.meta.ui.MetaSelectionEvent
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
+import de.fatox.meta.ui.UiControlHelper
 import de.fatox.meta.ui.windows.MetaWindow
 
 /** Meta-owned file chooser with no platform toolkit or VisUI dependency. */
@@ -33,6 +37,9 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 	val selectedFileValue: Signal<FileHandle?> = signal(null)
 	val fileTypeFilterValue: Signal<MetaFileTypeFilter?> = signal(null)
 	private var listener: MetaFileChooserAdapter? = null
+	private var uiHelper: UiControlHelper? = null
+	private var releaseNavigation: (() -> Unit)? = null
+	private var closing = false
 	private val pathLabel = MetaLabel("", MetaType.CAPTION, MetaColor.TEXT_MUTED)
 	private val entries = MetaFlexBox(
 		direction = MetaFlexDirection.COLUMN,
@@ -68,7 +75,7 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 			justify = MetaFlexJustify.END,
 			align = MetaFlexAlign.CENTER,
 		).apply {
-			addItem(MetaTextButton("Cancel").onClick { listener?.canceled(); fadeOut() }, shrink = 0f)
+			addItem(MetaTextButton("Cancel").onClick { close() }, shrink = 0f)
 			addItem(MetaTextButton(if (mode == Mode.OPEN) "Open" else "Save").onClick { confirmSelection() }, shrink = 0f)
 		}
 		contentTable.add(actions).right().padTop(MetaSpacing.SM)
@@ -89,26 +96,52 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 
 	fun fadeIn(): MetaFileChooser {
 		clearActions()
+		closing = false
+		touchable = Touchable.enabled
+		if (stage != null && releaseNavigation == null) acquireFocus()
 		color.a = 0f
 		addAction(Actions.fadeIn(0.15f))
 		return this
 	}
 
 	fun fadeOut(): MetaFileChooser {
+		if (closing) return this
+		closing = true
+		touchable = Touchable.disabled
+		releaseFocus()
 		clearActions()
 		addAction(Actions.sequence(Actions.fadeOut(0.12f), Actions.removeActor()))
 		return this
 	}
 
 	override fun close() {
-		listener?.canceled()
+		if (closing) return
 		fadeOut()
+		listener?.canceled()
 	}
 
 	override fun setStage(stage: Stage?) {
+		val previous = this.stage
+		if (stage == null) releaseFocus()
 		super.setStage(stage)
-		if (stage != null) centerWindow()
+		if (stage != null && previous !== stage) {
+			centerWindow()
+			acquireFocus()
+		}
 	}
+
+	private fun acquireFocus() {
+		uiHelper = injectOrNull<UiControlHelper>()
+		releaseNavigation = uiHelper?.focusTransientControls(this, firstEntry(), onBack = ::close)
+	}
+
+	private fun releaseFocus() {
+		releaseNavigation?.invoke()
+		releaseNavigation = null
+		uiHelper = null
+	}
+
+	private fun firstEntry() = if (entries.children.size > 0) entries.children[0] else null
 
 	private fun navigate(next: FileHandle) {
 		if (!next.exists() || !next.isDirectory) return
@@ -118,6 +151,8 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 	private fun refreshEntries() {
 		val directory = directoryValue.peek()
 		pathLabel.setText(directory.path())
+		val helper = uiHelper
+		val focusWasInEntries = stage != null && helper?.selectedActor?.isDescendantOf(entries) == true
 		entries.clearChildren()
 		val listed = directory.list().sortedWith(compareBy<FileHandle>({ !it.isDirectory }, { it.name().lowercase() }))
 		for (index in listed.indices) {
@@ -127,7 +162,7 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 				size = MetaType.BODY, iconSize = 18).apply { left() }
 			row.addListener(object : ClickListener() {
 				override fun clicked(event: com.badlogic.gdx.scenes.scene2d.InputEvent, x: Float, y: Float) {
-					if (entry.isDirectory && tapCount >= 2) {
+					if (entry.isDirectory && (tapCount >= 2 || event is MetaSelectionEvent)) {
 						navigate(entry)
 						return
 					}
@@ -139,9 +174,11 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 				minHeight = MetaControlSize.STANDARD.height, shrink = 0f)
 		}
 		entries.invalidateHierarchy()
+		if (focusWasInEntries) helper.focusFirstIn(this, firstEntry())
 	}
 
 	private fun confirmSelection() {
+		if (closing) return
 		val directory = directoryValue.peek()
 		val selected = selectedFileValue.peek()
 		val choice = when {
@@ -149,8 +186,8 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 			mode == Mode.SAVE && nameField.text.isNotBlank() -> directory.child(nameField.text.trim())
 			else -> selected?.takeIf { !it.isDirectory }
 		} ?: return
-		listener?.selected(Array.with(choice))
 		fadeOut()
+		listener?.selected(Array.with(choice))
 	}
 
 	companion object {

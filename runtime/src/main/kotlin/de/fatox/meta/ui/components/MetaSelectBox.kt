@@ -31,7 +31,7 @@ import de.fatox.meta.ui.UiControlHelper
 open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectBox<T>(MetaSkin.skin()), MetaFocusable, FontRefreshable {
 
 	private val uiControlHelper: UiControlHelper = inject()
-	private var wasHelperActive = false
+	private var releaseNavigation: (() -> Unit)? = null
 	private val fontProvider: FontProvider = inject()
 	private val fontTracker = FontGenerationTracker(fontProvider)
 	private var fontReady = false
@@ -175,6 +175,7 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 
 	/** Self-heal on (re)attach: a box that was detached during a UI-scale change holds a disposed font. */
 	override fun setStage(stage: Stage?) {
+		if (stage == null && dropdownOpenValue.peek()) hideScrollPane()
 		super.setStage(stage)
 		if (stage != null) refreshFontIfStale()
 	}
@@ -182,14 +183,9 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	override fun showScrollPane() {
 		refreshFontIfStale()
 		super.showScrollPane()
-	}
-
-	override fun onShow(scrollPane: Actor?, below: Boolean) {
-		super.onShow(scrollPane, below)
-		if (uiControlHelper.activated) {
-			wasHelperActive = true
-			uiControlHelper.activated = false
-		}
+		val popup = scrollPane
+		if (popup.stage == null || !popup.list.isTouchable || releaseNavigation != null) return
+		releaseNavigation = uiControlHelper.focusTransientControls(popup, useHelperFocus = false, onBack = ::hideScrollPane)
 		dropdownOpenValue.value = true
 	}
 
@@ -199,10 +195,9 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	}
 
 	private fun finishClosing() {
-		if (wasHelperActive) {
-			wasHelperActive = false
-			uiControlHelper.activated = true
-		}
+		val release = releaseNavigation
+		releaseNavigation = null
+		release?.invoke()
 		dropdownOpenValue.value = false
 	}
 

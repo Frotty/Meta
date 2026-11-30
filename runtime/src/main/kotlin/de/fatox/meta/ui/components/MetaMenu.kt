@@ -15,6 +15,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.Drawable
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.cursorPointer
+import de.fatox.meta.injection.MetaInject.Companion.injectOrNull
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.reactive.subscribe
@@ -22,6 +23,7 @@ import de.fatox.meta.ui.MetaColor
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
+import de.fatox.meta.ui.UiControlHelper
 
 /** Scene2d-native menu coordinator. Exactly one menu owns the active state. */
 class MetaMenuBar {
@@ -97,6 +99,7 @@ class MetaMenu @JvmOverloads constructor(
 	val openValue: Signal<Boolean> = signal(false)
 	private var menuBar: MetaMenuBar? = null
 	private var shownStage: Stage? = null
+	private var releaseNavigation: (() -> Unit)? = null
 	private val anchorPosition = Vector2()
 	private val outsideListener = object : InputListener() {
 		override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
@@ -155,6 +158,7 @@ class MetaMenu @JvmOverloads constructor(
 		openValue.value = true
 		openButton.active = true
 		toFront()
+		releaseNavigation = injectOrNull<UiControlHelper>()?.focusTransientControls(this, onBack = ::closeFromItem)
 	}
 
 	internal fun repackPopup() {
@@ -189,6 +193,8 @@ class MetaMenu @JvmOverloads constructor(
 	}
 
 	private fun clearPopupPresentation() {
+		releaseNavigation?.invoke()
+		releaseNavigation = null
 		shownStage?.root?.removeCaptureListener(outsideListener)
 		shownStage = null
 		openValue.value = false

@@ -47,10 +47,12 @@ class MetaSelectBoxTest {
 			select.showScrollPane()
 			assertTrue(select.dropdownOpenValue.peek())
 			assertFalse(helper.activated)
+			assertTrue(helper.hasTransientControls)
 
 			select.scrollPane.remove()
 			assertFalse(select.dropdownOpenValue.peek())
 			assertTrue(helper.activated)
+			assertFalse(helper.hasTransientControls)
 
 			select.showScrollPane()
 			assertSame(stage, select.scrollPane.stage)
@@ -58,6 +60,7 @@ class MetaSelectBoxTest {
 			select.remove()
 			assertFalse(select.dropdownOpenValue.peek())
 			assertTrue(helper.activated)
+			assertFalse(helper.hasTransientControls)
 			stage.act(1f)
 			stage.act(1f)
 			assertNull(select.scrollPane.stage)
