@@ -4,9 +4,13 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.info
 import de.fatox.meta.api.ui.UIManager
+import de.fatox.meta.api.ui.changeScreen
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.Disposable
+import de.fatox.meta.reactive.ReactiveValue
+import de.fatox.meta.reactive.subscribe
+import de.fatox.meta.screens.MetaEditorScreen
 import de.fatox.meta.ui.components.MetaTabbedPane
-import de.fatox.meta.ui.components.MetaTabbedPaneAdapter
 import de.fatox.meta.ui.tabs.MetaTab
 import de.fatox.meta.ui.tabs.WelcomeTab
 
@@ -17,31 +21,63 @@ class MetaEditorUI {
 
 	lateinit var metaToolbar: EditorMenuBar
 
-	private lateinit var tabbedPane: MetaTabbedPane
+	private val tabbedPane = MetaTabbedPane()
 	private val tabTable = Table()
 	private var shownTab: MetaTab? = null
+	private var tabSubscription: Disposable? = null
 
 	fun setup() {
-		metaToolbar = EditorMenuBar()
-		log.info { "Toolbar created" }
-		uiManager.setMainMenuBar(metaToolbar.menuBar)
-		tabbedPane = MetaTabbedPane()
-		tabbedPane.addListener(object : MetaTabbedPaneAdapter() {
-			override fun switchedMetaTab(tab: MetaTab) {
-				shownTab?.onHide()
-				uiManager.changeTab(tab::class)
-				apply()
-				val content = tab.contentTable
-				tabTable.clearChildren()
-				tabTable.add(content).grow()
-				tabTable.toFront()
-				content.toBack()
-				tab.onShow()
-				shownTab = tab
-				uiManager.bringWindowsToFront()
-			}
-		})
-		addTab(WelcomeTab())
+		if (tabSubscription != null) return
+		if (!::metaToolbar.isInitialized) {
+			val welcomeTab = WelcomeTab()
+			metaToolbar = EditorMenuBar()
+			log.info { "Toolbar created" }
+			addTab(welcomeTab)
+		}
+		tabSubscription = tabbedPane.activeMetaTabValue.subscribe { showActiveTab() }
+		try {
+			showActiveTab()
+		} catch (failure: Throwable) {
+			hide()
+			throw failure
+		}
+	}
+
+	private fun showActiveTab() {
+		val tab = tabbedPane.activeMetaTab
+		hideTab()
+		if (tab == null) {
+			uiManager.changeScreen<MetaEditorScreen>()
+			metaToolbar.clear()
+		} else {
+			uiManager.changeTab(tab::class)
+			tabTable.add(tab.contentTable).grow()
+		}
+		apply()
+		shownTab = tab
+		tab?.onShow()
+		uiManager.bringWindowsToFront()
+	}
+
+	internal fun hide() {
+		tabSubscription?.dispose()
+		tabSubscription = null
+		try {
+			hideTab()
+		} finally {
+			tabbedPane.layout.remove()
+			tabTable.remove()
+			if (::metaToolbar.isInitialized) uiManager.setMainMenuBar(null)
+		}
+	}
+
+	private fun hideTab() {
+		try {
+			shownTab?.onHide()
+		} finally {
+			shownTab = null
+			tabTable.clearChildren()
+		}
 	}
 
 	fun apply() {
@@ -58,6 +94,7 @@ class MetaEditorUI {
 		tabbedPane.tabs.firstOrNull { it.tabTitle.equals(name, ignoreCase = true) }
 
 	val currentTab: MetaTab? get() = tabbedPane.activeMetaTab
+	internal val currentTabValue: ReactiveValue<MetaTab?> get() = tabbedPane.activeMetaTabValue
 
 	/**
 	 * @return `true` if the focus was successfully gained, `false` otherwise
