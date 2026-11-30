@@ -102,22 +102,17 @@ class DesktopGraphicsHandler : GraphicsHandler {
 						texture,
 						0
 					)
-					imBuilder
-						.addColorTextureAttachment(
-							GL30.GL_RGBA8,
-							GL30.GL_RGBA,
-							GL30.GL_UNSIGNED_BYTE
-						)
+					imBuilder.addColorTextureAttachment(attachmentSpec.internalFormat, attachmentSpec.format, attachmentSpec.type)
 					colorTextureCounter++
 				} else if (attachmentSpec.isDepth) {
 					gl.glFramebufferTexture2D(
 						GL20.GL_FRAMEBUFFER,
 						GL20.GL_DEPTH_ATTACHMENT,
-						GL30.GL_TEXTURE_2D,
+						GL32.GL_TEXTURE_2D_MULTISAMPLE,
 						texture,
 						0
 					)
-					imBuilder.addDepthTextureAttachment(GL30.GL_DEPTH_COMPONENT32F, GL30.GL_FLOAT)
+					imBuilder.addDepthTextureAttachment(attachmentSpec.internalFormat, attachmentSpec.type)
 				} else if (attachmentSpec.isStencil) {
 					gl.glFramebufferTexture2D(
 						GL20.GL_FRAMEBUFFER,
@@ -129,10 +124,11 @@ class DesktopGraphicsHandler : GraphicsHandler {
 				}
 			}
 		} else {
-			val texture = fbo.createTexture(fbo.bufferBuilder.textureAttachmentSpecs.first())
+			val attachmentSpec = fbo.bufferBuilder.textureAttachmentSpecs.first()
+			val texture = fbo.createTexture(attachmentSpec)
 			fbo.textureHandles.add(texture)
 			fbo.textureAttachments = 1
-			imBuilder.addColorTextureAttachment(GL30.GL_RGBA8, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE)
+			imBuilder.addColorTextureAttachment(attachmentSpec.internalFormat, attachmentSpec.format, attachmentSpec.type)
 			gl.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, texture)
 			Gdx.gl30.glFramebufferTexture2D(
 				GL20.GL_FRAMEBUFFER,
