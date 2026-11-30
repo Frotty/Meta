@@ -7,6 +7,10 @@ dependencies {
 	// Explicit transitive dependencies
 	api "com.badlogicgames.gdx:gdx:$gdxVersion"
 	implementation "org.slf4j:slf4j-api:$slf4jVersion"
+
+	testImplementation testFixtures(project(":runtime"))
+	testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
 tasks {

@@ -103,13 +103,10 @@ class MetaJob internal constructor() {
  *
  * ```kotlin
  * class LevelScreen : ReactiveScreenAdapter() {
- *     private val jobs = MetaJobScope()
- *
  *     override fun onShown() {
+ *         val jobs = reactiveScope.register(MetaJobScope())
  *         MetaJobs.io(jobs, work = { levelIndex.scan() }) { levels -> showLevels(levels) }
  *     }
- *
- *     override fun onHidden() = jobs.dispose()   // in-flight scans stop; late results never land
  * }
  * ```
  *

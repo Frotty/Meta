@@ -124,6 +124,7 @@ Allocation rate is the primary controllable JVM game-runtime cost.
   memory-layout or branch micro-optimizations.
 
 `verifyKotlinIterationSafety` checks production Kotlin across all modules before Kotlin compilation and `check`.
+The lexical check accepts index and range loops regardless of collection type. Keep loop headers on one line.
 
 ## Platform, startup, and resources
 

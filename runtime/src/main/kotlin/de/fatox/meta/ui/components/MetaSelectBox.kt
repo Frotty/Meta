@@ -2,6 +2,7 @@ package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
@@ -90,6 +91,16 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	 */
 	override fun newScrollPane(): SelectBoxScrollPane<T> {
 		return object : SelectBoxScrollPane<T>(this@MetaSelectBox) {
+			override fun setStage(stage: Stage?) {
+				val removedWhileOpen = this.stage != null && stage == null && list.isTouchable
+				super.setStage(stage)
+				if (removedWhileOpen) {
+					// Scene2D removes its stage listeners on detach but does not run onHide.
+					list.touchable = Touchable.disabled
+					finishClosing()
+				}
+			}
+
 			override fun newList(): List<T> {
 				return object : List<T>(this@MetaSelectBox.style.listStyle) {
 					init {
@@ -173,16 +184,21 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 		refreshFontIfStale()
 		super.showScrollPane()
 		val popup = scrollPane
-		if (popup.stage == null || releaseNavigation != null) return
-		dropdownOpenValue.value = true
+		if (popup.stage == null || !popup.list.isTouchable || releaseNavigation != null) return
 		releaseNavigation = uiControlHelper.focusTransientControls(popup, useHelperFocus = false, onBack = ::hideScrollPane)
+		dropdownOpenValue.value = true
 	}
 
 	override fun onHide(scrollPane: Actor?) {
 		super.onHide(scrollPane)
-		dropdownOpenValue.value = false
-		releaseNavigation?.invoke()
+		finishClosing()
+	}
+
+	private fun finishClosing() {
+		val release = releaseNavigation
 		releaseNavigation = null
+		release?.invoke()
+		dropdownOpenValue.value = false
 	}
 
 	override fun setSelected(item: T?) {

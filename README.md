@@ -122,6 +122,10 @@ transition.fadeOutTo(ScreenId.GAME)
 Window chrome, dialog actions, scrolling, docking, pointer cursors, and nested scroll focus have runtime-owned
 defaults. Extend those primitives when a reusable behavior is missing instead of rebuilding them in a consumer.
 
+Use `MetaSearchList` to filter mounted rows in a panel. Use `MetaSettingsSearch` when results link across tabs.
+Bind the query in the owning view's reactive scope. A cross-tab entry's `open` callback mounts the destination
+and returns its `MetaHighlight` row so Meta can scroll to it and highlight it.
+
 ### Button prompts
 
 `MetaPromptBar` is the floating strip of prompts along the bottom of a game screen. Each entry is one or more
@@ -215,7 +219,7 @@ Run the same compile and test gates as CI:
 
 ```powershell
 .\gradlew.bat verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin
-.\gradlew.bat :runtime:test
+.\gradlew.bat :runtime:test :editor:test
 .\gradlew.bat :runtime:perfCheck
 ```
 
@@ -229,8 +233,8 @@ For UI changes, add geometry or behavior coverage using the runtime's test fixtu
 can use them with `testImplementation testFixtures("com.github.Frotty.Meta:runtime:<commit>")`. The fixture
 includes the headless backend and its desktop natives.
 
-Production Kotlin must not use iterator-based loops over libGDX collections; the iteration guard runs before
-`compileKotlin` and `check`.
+The production Kotlin iteration guard runs before `compileKotlin` and `check`. See the
+[iteration conventions](AGENTS.md#performance-and-collections) for allowed traversal patterns.
 
 ## Maintainer reference
 

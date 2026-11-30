@@ -14,7 +14,7 @@ class DefaultFocusRenderer : FocusRenderer {
 
 	override fun draw(stage: Stage, focusedActor: Actor?, deltaTime: Float) {
 		val actor = focusedActor ?: return
-		if (!actor.isVisible || actor.stage == null) return
+		if (actor.stage !== stage || !actor.ascendantsVisible()) return
 		if (MetaFocus.isHandledByActor(actor)) return
 
 		shapeRenderer.projectionMatrix = stage.batch.projectionMatrix

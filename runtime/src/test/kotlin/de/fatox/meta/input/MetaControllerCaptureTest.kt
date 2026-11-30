@@ -411,6 +411,32 @@ internal class MetaControllerCaptureTest {
 	}
 
 	@Test
+	fun `rebinding a held button releases the original key before using the new one`() {
+		val button = controller.mapping.buttonA
+		MetaControllerListener.buttonDown(controller, button)
+		bindings.setControllerButtonCodes(MetaUiAction.CONFIRM, controller.mapping.buttonY)
+		bindings.setControllerButtonCodes(MetaUiAction.BACK, button)
+
+		MetaControllerListener.buttonUp(controller, button)
+		assertEquals(listOf(Input.Keys.ENTER), input.keysUp)
+
+		MetaControllerListener.buttonDown(controller, button)
+		MetaControllerListener.buttonUp(controller, button)
+		assertEquals(listOf(Input.Keys.ENTER, Input.Keys.ESCAPE), input.keysDown)
+		assertEquals(input.keysDown, input.keysUp)
+	}
+
+	@Test
+	fun `disconnection releases the original key of a held button after rebinding`() {
+		MetaControllerListener.buttonDown(controller, controller.mapping.buttonA)
+		bindings.setControllerButtonCodes(MetaUiAction.CONFIRM, controller.mapping.buttonY)
+
+		MetaControllerListener.disconnected(controller)
+
+		assertEquals(listOf(Input.Keys.ENTER), input.keysUp)
+	}
+
+	@Test
 	fun `the key stays down until the last pad holding it lets go`() {
 		bindings.setControllerButtonCodes(MetaUiAction.CONFIRM, 3)
 		val other = FakeController()

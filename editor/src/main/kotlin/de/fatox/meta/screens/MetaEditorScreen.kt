@@ -1,29 +1,30 @@
 package de.fatox.meta.screens
 
 import com.badlogic.gdx.Gdx
-import com.badlogic.gdx.ScreenAdapter
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.GL30
 import com.badlogic.gdx.graphics.glutils.HdpiUtils
+import de.fatox.meta.api.ReactiveScreenAdapter
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.api.ui.UIRenderer
-import de.fatox.meta.api.ui.changeScreen
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.ui.MetaEditorUI
 
-class MetaEditorScreen : ScreenAdapter() {
+class MetaEditorScreen : ReactiveScreenAdapter() {
 	private val uiManager: UIManager by lazyInject()
 	private val uiRenderer: UIRenderer by lazyInject()
 	private val metaEditorUISetup: MetaEditorUI by lazyInject()
 
 	private var isInited = false
-	override fun show() {
-		uiManager.changeScreen<MetaEditorScreen>()
-		if (!isInited) {
-			metaEditorUISetup.setup()
-			isInited = true
-		}
+	override fun onShown() {
+		metaEditorUISetup.setup()
+		isInited = true
+	}
+
+	override fun onHidden() {
+		metaEditorUISetup.hide()
+		isInited = false
 	}
 
 	override fun render(delta: Float) {

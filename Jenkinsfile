@@ -41,7 +41,7 @@ pipeline {
             }
         }
         stage('Tests') {
-            steps { sh 'gradle :runtime:test --no-daemon --stacktrace' }
+            steps { sh 'gradle :runtime:test :editor:test --no-daemon --stacktrace' }
         }
         stage('Frame budgets') {
             steps { sh 'gradle :runtime:perfCheck --no-daemon --stacktrace' }

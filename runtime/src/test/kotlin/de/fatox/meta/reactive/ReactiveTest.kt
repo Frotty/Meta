@@ -483,6 +483,38 @@ internal class ReactiveTest {
 	}
 
 	@Test
+	fun `failing effect cleanup still releases the other resources exactly once`() {
+		val source = signal(0)
+		val order = mutableListOf<String>()
+		val first = IllegalStateException("first cleanup failed")
+		val last = IllegalArgumentException("last cleanup failed")
+		var runs = 0
+		val handle = effect {
+			source()
+			runs++
+			if (runs == 1) {
+				onCleanup {
+					order.add("first")
+					throw first
+				}
+				onCleanup { order.add("second") }
+				onCleanup { throw last }
+			}
+		}
+
+		val failure = assertFailsWith<IllegalStateException> { source.value = 1 }
+		assertEquals(first, failure)
+		assertEquals(listOf(last), failure.suppressed.toList())
+		assertEquals(listOf("first", "second"), order)
+		assertEquals(1, runs)
+
+		source.value = 2
+		handle.dispose()
+		assertEquals(2, runs)
+		assertEquals(listOf("first", "second"), order)
+	}
+
+	@Test
 	fun `multiple onCleanup callbacks run in registration order`() {
 		val s = signal(0)
 		val order = mutableListOf<String>()
@@ -950,6 +982,33 @@ internal class ReactiveTest {
 		s.value = 2
 		assertEquals(2, effectRuns) // both torn down
 		assertEquals(1, subRuns)
+	}
+
+	@Test
+	fun `scope disposal disconnects other effects when cleanup throws`() {
+		val source = signal(0)
+		val scope = ReactiveScope()
+		val sharedFailure = IllegalStateException("cleanup failed")
+		val order = mutableListOf<String>()
+		var runs = 0
+		scope.effect {
+			source()
+			runs++
+			onCleanup { order.add("first registered") }
+		}
+		scope.effect { onCleanup { throw sharedFailure } }
+		scope.effect {
+			onCleanup {
+				order.add("last registered")
+				throw sharedFailure
+			}
+		}
+
+		assertEquals(sharedFailure, assertFailsWith<IllegalStateException> { scope.dispose() })
+		assertEquals(listOf("last registered", "first registered"), order)
+		scope.dispose()
+		source.value = 1
+		assertEquals(1, runs)
 	}
 
 	@Test

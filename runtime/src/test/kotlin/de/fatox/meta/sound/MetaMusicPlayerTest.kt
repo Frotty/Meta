@@ -92,6 +92,26 @@ class MetaMusicPlayerTest {
 	}
 
 	@Test
+	fun `disposing playback leaves the provider's track usable by another player`() {
+		val provider = RecordingAssetProvider()
+		global(clear = true) { singleton<AssetProvider> { provider } }
+		val firstPlayer = MetaMusicPlayer()
+		firstPlayer.playMusic("music/menu.mp3")
+		firstPlayer.dispose()
+
+		assertFalse(provider.music.playing)
+		assertFalse(provider.music.disposed)
+		val nextPlayer = MetaMusicPlayer()
+		try {
+			nextPlayer.playMusic("music/menu.mp3")
+			assertTrue(nextPlayer.isMusicPlaying)
+			assertEquals(2, provider.music.playCount)
+		} finally {
+			nextPlayer.dispose()
+		}
+	}
+
+	@Test
 	fun `changing mixer volume preserves the playing track and applies the selected gain`() {
 		val provider = RecordingAssetProvider()
 		global(clear = true) { singleton<AssetProvider> { provider } }
@@ -160,8 +180,11 @@ class MetaMusicPlayerTest {
 	private class RecordingMusic : Music {
 		var playing = false
 		var playCount = 0
+		var disposed = false
+			private set
 		private var volume = 0f
 		override fun play() {
+			check(!disposed) { "Cannot play a disposed track" }
 			playing = true
 			playCount++
 		}
@@ -175,7 +198,10 @@ class MetaMusicPlayerTest {
 		override fun setPan(pan: Float, volume: Float) { this.volume = volume }
 		override fun setPosition(position: Float) = Unit
 		override fun getPosition() = 0f
-		override fun dispose() = Unit
+		override fun dispose() {
+			playing = false
+			disposed = true
+		}
 		override fun setOnCompletionListener(listener: Music.OnCompletionListener?) = Unit
 	}
 

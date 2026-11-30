@@ -9,14 +9,9 @@ import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.Table
-import com.badlogic.gdx.scenes.scene2d.ui.Window
 import com.badlogic.gdx.scenes.scene2d.utils.Layout
-import de.fatox.meta.api.extensions.MetaLoggerFactory
-import de.fatox.meta.api.extensions.debug
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaSpacing
-
-private val scrollLog = MetaLoggerFactory.logger {}
 
 /**
  * A [ScrollPane] with a faster mouse-wheel step, Meta's thin generated scrollbar style and a small content gutter
@@ -53,13 +48,7 @@ class MetaScrollPane : ScrollPane {
 				amountX: Float,
 				amountY: Float,
 			): Boolean {
-				scrollLog.debug {
-					"scroll-pane-wheel pane=${this@MetaScrollPane.scrollDebugState()} target=${event.target.scrollDebugPath()} " +
-						"dx=$amountX dy=$amountY shift=${shiftPressed()} action=${if (shiftPressed()) "horizontal" else "delegate"}"
-				}
-				if (amountY == 0f ||
-					!shiftPressed()
-				) return false
+				if (amountY == 0f || !shiftPressed()) return false
 				val hoveredPane = event.stage.hit(event.stageX, event.stageY, true)
 					.nearestHorizontallyScrollableMetaScrollPane()
 				if (hoveredPane !== this@MetaScrollPane) return false
@@ -111,15 +100,10 @@ class MetaScrollPane : ScrollPane {
 
 /** Makes a mounted, visible actor's bounds visible in enclosing Meta scroll panes, from the inside out. */
 fun Actor.scrollIntoView(): Boolean {
-	if (stage == null) return false
-	var ancestor: Actor? = this
-	while (ancestor != null) {
-		if (!ancestor.isVisible) return false
-		ancestor = ancestor.parent
-	}
+	if (stage == null || !ascendantsVisible()) return false
 	validateAncestors(this)
 	val point = Vector2()
-	ancestor = parent
+	var ancestor: Actor? = parent
 	while (ancestor != null) {
 		if (ancestor is MetaScrollPane) {
 			val content = ancestor.actor
@@ -168,27 +152,6 @@ internal fun Actor?.nearestScrollableMetaScrollPane(): MetaScrollPane? {
 	}
 	return null
 }
-
-internal fun Actor?.scrollDebugPath(): String {
-	if (this == null) return "-"
-	val result = StringBuilder(64)
-	result.append(javaClass.simpleName)
-	if (!name.isNullOrEmpty()) result.append('[').append(name).append(']')
-	result.append('#').append(Integer.toHexString(System.identityHashCode(this)))
-	var current = parent
-	while (current != null) {
-		if (current is Window) {
-			result.append(" in ").append(current.javaClass.simpleName)
-			break
-		}
-		current = current.parent
-	}
-	return result.toString()
-}
-
-internal fun MetaScrollPane.scrollDebugState(): String =
-	"${scrollDebugPath()} pos=${scrollX.toInt()},${scrollY.toInt()} max=${maxX.toInt()},${maxY.toInt()} " +
-		"disabled=$isScrollingDisabledX,$isScrollingDisabledY"
 
 /** Stage-level ownership avoids child controls and nested panes fighting over enter/exit event ordering. */
 internal fun updateMetaScrollFocus(stage: Stage, hitActor: Actor?) {

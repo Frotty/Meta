@@ -31,9 +31,6 @@ import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.ui.components.MetaFileChooser
 import de.fatox.meta.ui.components.MetaTooltip
-import de.fatox.meta.ui.components.nearestScrollableMetaScrollPane
-import de.fatox.meta.ui.components.scrollDebugPath
-import de.fatox.meta.ui.components.scrollDebugState
 import de.fatox.meta.ui.components.updateMetaScrollFocus
 import kotlin.math.abs
 
@@ -108,9 +105,6 @@ class MetaUIRenderer : UIRenderer {
 	private var startupTransitionDelayFrames = 0
 	private var startupTransitionPixel: Texture? = null
 	private val startupTransitionColor = Color(0f, 0f, 0f, 1f)
-	private var lastScrollHoverTarget: Actor? = null
-	private var lastScrollHoverPane: Actor? = null
-	private var lastReportedScrollFocus: Actor? = null
 
 	/**
 	 * True once anything other than this renderer has written [uiScale].
@@ -209,39 +203,7 @@ class MetaUIRenderer : UIRenderer {
 
 		stage.root.addCaptureListener(object : InputListener() {
 			override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
-				val target = event.target
-				val pane = target.nearestScrollableMetaScrollPane()
-				val focusBefore = stage.scrollFocus
 				updateMetaScrollFocus(stage, event.target)
-				val focusAfter = stage.scrollFocus
-				if (target !== lastScrollHoverTarget || pane !== lastScrollHoverPane ||
-					focusAfter !== lastReportedScrollFocus
-				) {
-					log.debug {
-						"scroll-hover target=${target.scrollDebugPath()} pane=${pane?.scrollDebugState() ?: "-"} " +
-							"focus=${focusBefore.scrollDebugPath()}->${focusAfter.scrollDebugPath()}"
-					}
-					lastScrollHoverTarget = target
-					lastScrollHoverPane = pane
-					lastReportedScrollFocus = focusAfter
-				}
-				return false
-			}
-
-			override fun scrolled(
-				event: InputEvent,
-				x: Float,
-				y: Float,
-				amountX: Float,
-				amountY: Float,
-			): Boolean {
-				val hit = stage.hit(event.stageX, event.stageY, true)
-				val pane = hit.nearestScrollableMetaScrollPane()
-				log.debug {
-					"scroll-wheel hit=${hit.scrollDebugPath()} routed=${event.target.scrollDebugPath()} " +
-						"pane=${pane?.scrollDebugState() ?: "-"} focus=${stage.scrollFocus.scrollDebugPath()} " +
-						"dx=$amountX dy=$amountY"
-				}
 				return false
 			}
 

@@ -77,7 +77,12 @@ class MetaMenu @JvmOverloads constructor(
 	val title: String,
 	fontSize: Int = MetaType.BODY,
 ) : MetaTable() {
-	internal val openButton = MenuHeaderButton(title, fontSize).apply {
+	internal val openButton: MenuHeaderButton = object : MenuHeaderButton(title, fontSize) {
+		override fun setStage(stage: Stage?) {
+			super.setStage(stage)
+			if (stage == null && menuBar?.activeMenuValue?.peek() === this@MetaMenu) hidePopup()
+		}
+	}.apply {
 		addListener(object : InputListener() {
 			override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
 				if (pointer != 0 || button != 0) return false
@@ -175,6 +180,12 @@ class MetaMenu @JvmOverloads constructor(
 		return super.remove()
 	}
 
+	override fun setStage(stage: Stage?) {
+		val detached = stage == null && shownStage != null
+		super.setStage(stage)
+		if (detached) clearPopupState()
+	}
+
 	private fun clearPopupState() {
 		clearPopupPresentation()
 		val bar = menuBar
@@ -188,11 +199,6 @@ class MetaMenu @JvmOverloads constructor(
 		shownStage = null
 		openValue.value = false
 		openButton.active = false
-	}
-
-	override fun setStage(stage: Stage?) {
-		if (stage == null && shownStage != null) clearPopupState()
-		super.setStage(stage)
 	}
 
 	internal fun closeFromItem() {
@@ -296,7 +302,7 @@ class MetaMenuItem private constructor(
 	}
 }
 
-internal class MenuHeaderButton(text: String, fontSize: Int) : MetaTextButton(text, fontSize) {
+internal open class MenuHeaderButton(text: String, fontSize: Int) : MetaTextButton(text, fontSize) {
 	private val normalStyle = headerStyle(false)
 	private val activeStyle = headerStyle(true)
 

@@ -25,7 +25,6 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 	private var filePane: ScrollPane? = null
 	private lateinit var view: MetaListView<FolderModel>
 	private val fileViewTable = MetaTable()
-	private var selectionMode = false
 	private var listener: SelectListener? = null
 
 	private open class FolderModel(val fileHandle: FileHandle) {
@@ -79,10 +78,10 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 			val fileButton =
 				MetaIconTextButton(file.name(), "ri-file-text-line", maxWidth = 78, vertical = true)
 			fileButton.onClick {
-				if (selectionMode) {
-					listener!!.onSelect(file)
+				val selection = listener
+				if (selection != null) {
 					listener = null
-					selectionMode = false
+					selection.onSelect(file)
 				} else {
 					assetDiscoverer.openFile(file)
 				}
@@ -94,12 +93,12 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 				counter = 0f
 			}
 		}
-		if (filePane == null) {
+		val pane = filePane
+		if (pane == null) {
 			filePane = MetaScrollPane(visTable2)
 			fileViewTable.add(filePane).growY().top().pad(2f)
 		} else {
-			filePane!!.clear()
-			filePane!!.actor = visTable2
+			pane.actor = visTable2
 		}
 	}
 
@@ -125,10 +124,15 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 	}
 
 	fun enableSelectionMode(selectListener: SelectListener) {
+		val currentStage = stage ?: return
 		toFront()
-		stage.keyboardFocus = this
+		currentStage.keyboardFocus = this
 		listener = selectListener
-		selectionMode = true
+	}
+
+	override fun onRemovedFromStage() {
+		listener = null
+		super.onRemovedFromStage()
 	}
 
 	fun interface SelectListener {

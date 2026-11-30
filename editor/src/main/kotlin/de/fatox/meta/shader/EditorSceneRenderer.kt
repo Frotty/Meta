@@ -10,24 +10,20 @@ import com.badlogic.gdx.graphics.g3d.utils.DefaultTextureBinder
 import com.badlogic.gdx.graphics.g3d.utils.RenderContext
 import com.badlogic.gdx.graphics.glutils.HdpiUtils
 import com.badlogic.gdx.math.Vector3
-import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.Primitives
 import de.fatox.meta.api.extensions.use
 import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.graphics.Renderer
 import de.fatox.meta.api.model.RenderBufferData
-import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.entity.Meta3DEntity
 import de.fatox.meta.graphics.renderer.FullscreenQuad
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
-import de.fatox.meta.ui.components.MetaLabel
 
 class EditorSceneRenderer : Renderer {
 	private val batch: SpriteBatch by lazyInject()
 	private val cam: PerspectiveCamera by lazyInject()
 	private val primitives: Primitives by lazyInject()
-	private val uiManager: UIManager by lazyInject()
 
 	private val grid: Meta3DEntity = Meta3DEntity(Vector3.Zero, primitives.terrainGrid, 1f)
 
@@ -43,22 +39,8 @@ class EditorSceneRenderer : Renderer {
 
 	private val fsquad = FullscreenQuad(1f)
 	private var lastComposition: ShaderComposition? = null
-	private val noCompositionTable = Table().apply {
-		add(MetaLabel("No composition selected", 20)).pad(128f).center()
-	}
-
 	override fun render(x: Float, y: Float) {
-		val activeScene = sceneHandle ?: run {
-			noCompositionTable.remove()
-			return
-		}
-		val composition = activeScene.shaderComposition ?: run {
-			if (noCompositionTable.parent == null) {
-				uiManager.addTable(noCompositionTable, true, true)
-			}
-			return
-		}
-		noCompositionTable.remove()
+		val composition = sceneHandle?.shaderComposition ?: return
 		val bufferHandles = composition.bufferHandles
 
 		for (bufferIndex in 0 until bufferHandles.size) {

@@ -33,10 +33,10 @@ interface AssetProvider {
 	/** Progress of the current loading queue in the range 0..1. */
 	val progress: Float get() = 1f
 
-	/** Returns an instance of the loaded asset. Index is the libgdx packed frame index.*/
+	/** Returns a provider-owned asset. [index] selects a packed libGDX frame when applicable. */
 	fun <T : Any> getResource(fileName: String, type: Class<T>, index: Int = -1): T
 
-	/** Returns an instance of the loaded asset. Index is the libgdx packed frame index.*/
+	/** Typed-key overload of [getResource]. */
 	fun <T : Any> getResource(key: AssetKey<T>, type: Class<T>, index: Int = -1): T =
 		getResource(key.name, type, index)
 

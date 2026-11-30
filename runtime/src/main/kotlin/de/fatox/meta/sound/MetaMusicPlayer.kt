@@ -11,7 +11,6 @@ import com.badlogic.gdx.utils.Timer.Task
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.error
-import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.get
 import de.fatox.meta.api.isLoaded
 import de.fatox.meta.api.load
@@ -227,8 +226,8 @@ class MetaMusicPlayer : Disposable {
 
 	override fun dispose() {
 		task.cancel()
-		// Pooled paths only enter musicCache when selected, so never-played tracks allocate no native resources.
-		musicCache.forEachEntryReentrant { _, music -> music.dispose() }
+		// The asset provider owns the loaded tracks. Stop playback before dropping the player's references.
+		currentMusic.stop()
 		musicCache.clear()
 		activePool.clear()
 		allPool.clear()

@@ -610,6 +610,31 @@ internal class UiControlHelperTest {
 	}
 
 	@Test
+	fun `confirm ignores a still mounted button when its parent is hidden`() {
+		val row = testRoot()
+		val button = button(0f, 0f)
+		var clicks = 0
+		button.addListener(object : ChangeListener() {
+			override fun changed(event: ChangeEvent, actor: Actor) {
+				clicks++
+			}
+		})
+		row.addActor(button)
+		stage.addActor(row)
+		helper.focusFirstIn(row, button)
+
+		row.isVisible = false
+		input.keyDown(Input.Keys.ENTER)
+		input.keyUp(Input.Keys.ENTER)
+		assertEquals(0, clicks)
+
+		row.isVisible = true
+		input.keyDown(Input.Keys.ENTER)
+		input.keyUp(Input.Keys.ENTER)
+		assertEquals(1, clicks)
+	}
+
+	@Test
 	fun `custom keyboard confirm activates focused button and emits canonical enter`() {
 		val root = testRoot()
 		val button = button(0f, 0f)

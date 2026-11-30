@@ -240,7 +240,7 @@ fun effect(name: String? = null, run: () -> Unit): Disposable {
 		try {
 			node.dispose()
 		} catch (disposeFailure: Throwable) {
-			failure.addSuppressed(disposeFailure)
+			collectFailure(failure, disposeFailure)
 		}
 		throw failure
 	}
@@ -269,7 +269,7 @@ fun <T> batch(block: () -> T): T {
 			try {
 				flushEffects()
 			} catch (flushError: Throwable) {
-				if (thrown != null) thrown.addSuppressed(flushError) else throw flushError
+				if (thrown != null) collectFailure(thrown, flushError) else throw flushError
 			}
 		}
 	}
@@ -393,8 +393,16 @@ class ReactiveScope : Disposable {
 		if (disposed) return
 		disposed = true
 		// Dispose in reverse so dependents tear down before the things they depend on.
-		for (i in disposables.indices.reversed()) disposables[i].dispose()
+		var failure: Throwable? = null
+		for (i in disposables.indices.reversed()) {
+			try {
+				disposables[i].dispose()
+			} catch (error: Throwable) {
+				failure = collectFailure(failure, error)
+			}
+		}
 		disposables.clear()
+		failure?.let { throw it }
 	}
 }
 
@@ -411,6 +419,12 @@ private var flushing = false
 
 /** Monotonic id of the current flush; effects use it to reset their per-flush run counter (see cycle detection). */
 private var flushId = 0
+
+private fun collectFailure(first: Throwable?, next: Throwable): Throwable {
+	if (first == null) return next
+	if (first !== next) first.addSuppressed(next)
+	return first
+}
 
 /**
  * Base for every node. A node can play two roles: a SOURCE (observable - [observers]/[version]) and an OBSERVER
@@ -667,7 +681,7 @@ private class ComputedNode<T>(
 }
 
 private class EffectNode(private val run: () -> Unit, private val name: String?) : ReactiveNode(), Disposable {
-	private val cleanups = ArrayList<() -> Unit>()
+	private val cleanups = ArrayDeque<() -> Unit>()
 
 	/** True while this effect sits in [pendingEffects] - tracked explicitly so it is never enqueued twice. */
 	@JvmField var queued = false
@@ -706,10 +720,10 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 
 	private fun execute() {
 		guardAgainstCycle()
-		runCleanups()
 		running = true
 		try {
-			runTracked(run)
+			runCleanups()
+			if (!disposed) runTracked(run)
 		} finally {
 			running = false
 			// Reset even when the body threw, so the effect stays runnable: the next change to a source it did
@@ -734,8 +748,15 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 	}
 
 	private fun runCleanups() {
-		for (i in cleanups.indices) cleanups[i]()
-		cleanups.clear()
+		var failure: Throwable? = null
+		while (cleanups.isNotEmpty()) {
+			try {
+				cleanups.removeFirst().invoke()
+			} catch (error: Throwable) {
+				failure = collectFailure(failure, error)
+			}
+		}
+		failure?.let { throw it }
 	}
 
 	override fun dispose() {
@@ -768,7 +789,7 @@ private fun flushEffects() {
 				// One bad effect must not wedge the innocent ones queued behind it: keep draining, remember the
 				// first failure and rethrow it afterwards (later ones ride along as suppressed). A tripped cycle
 				// cannot spin here - its guard rethrows without running the body, and its peers are capped too.
-				if (thrown == null) thrown = t else thrown.addSuppressed(t)
+				thrown = collectFailure(thrown, t)
 			}
 		}
 	} finally {
