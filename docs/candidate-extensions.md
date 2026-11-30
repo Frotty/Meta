@@ -61,35 +61,18 @@ presentation-only and points at `UiControlHelper.focusedActor` for state. If the
 callback should *also* reach a headless consumer, that still needs an API change
 keeping the renderer's tracking intact rather than routing around it.
 
-## 3. Input-capable test harness (implemented)
+## 3. Implemented extensions
 
-`MetaHeadlessUi.install(input = { DispatchingInput() })` exercises navigation through the shipped test fixture
-without claiming `Gdx.input.inputProcessor` or the static `Controllers` registry. The default `LayoutOnlyInput`
-accepts registrations and dispatches nothing.
-
-## 3a. Toast test fixture (implemented)
-
-Pass `toastManager = { MetaToastManager(toastStage()) }` to `MetaHeadlessUi.install` to exercise the notification
-path. The default renderer throws when a test reaches an unconfigured toast manager, so a missing fixture fails
-where the notification would have been added.
-
-## 3b. Per-player UI navigation (implemented)
-
-Per-player helpers and binding profiles support independent keyboard and assigned-controller navigation.
-See the [README example](../README.md#runtime-conventions) for usage and the
-[design record](local-coop-input.md) for the canonical-key synthesis constraint and the remaining focus-ring work.
-
-## 4. A screen fade / transition primitive
-
-**Done:** `MetaScreenTransition<T>` carries a typed pending destination through fade-out and publishes it through a
-reactive `finished` value only once the screen is fully covered. It also owns entry fades, immediate covered holds,
-and cancellation without storing a callback or screen reference.
-
-**In the game:** two of them. `Fade` (Kotlin, reactive: phases IDLE/IN/OUT, a
-pending intent carried through the fade so the navigation decision is a value
-rather than a callback) and `ScreenFade` (Java, imperative). The reactive one is
-the good design: `MainMenuScreen` reads `fade.finished()` in one effect and that
-is the single place deciding where a completed fade leads.
+- `MetaHeadlessUi.install(input = { DispatchingInput() })` exercises navigation without claiming
+  `Gdx.input.inputProcessor` or the static `Controllers` registry. The default `LayoutOnlyInput` accepts
+  registrations and dispatches nothing.
+- Pass `toastManager = { MetaToastManager(toastStage()) }` to `MetaHeadlessUi.install` to exercise notifications.
+  The default renderer throws when a test reaches an unconfigured toast manager.
+- Per-player helpers and binding profiles support independent keyboard and assigned-controller navigation.
+  See [local co-op UI input](local-coop-input.md) for the dispatch and focus constraints.
+- `MetaScreenTransition<T>` publishes a typed destination through `finished` once fade-out fully covers the
+  screen. It also owns entry fades, covered holds, and cancellation. See the
+  [README example](../README.md#runtime-conventions) for wiring navigation.
 
 ## 5. A material-routed collision sound system: mostly already here
 
