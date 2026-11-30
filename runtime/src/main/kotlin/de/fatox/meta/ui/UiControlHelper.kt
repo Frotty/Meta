@@ -19,6 +19,7 @@ import com.badlogic.gdx.utils.Timer
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.ui.UIRenderer
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.input.MetaInput
 import de.fatox.meta.input.MetaPlayer
 import de.fatox.meta.input.MetaUiAction
 import de.fatox.meta.input.MetaUiControllerKeys
@@ -93,6 +94,26 @@ class UiControlHelper @JvmOverloads constructor(
 	private val emptySelection = Actor()
 	private var selectedActorBacking: Actor = emptySelection
 	private var focusedRoot: Group? = null
+	private var transientControls: TransientControls? = null
+	private var transientBackKey = -1
+	private var transientBackTarget: TransientControls? = null
+	private var nativeConfirmKey = -1
+
+	private class TransientControls(
+		val root: Group,
+		val previous: TransientControls?,
+		val previousRoot: Group?,
+		val previouslySelected: Actor,
+		val previouslyActivated: Boolean,
+		val useHelperFocus: Boolean,
+		val onBack: () -> Unit,
+	) {
+		var closed = false
+	}
+
+	/** True while a popup or detached chooser owns this player's navigation. */
+	val hasTransientControls: Boolean
+		get() = transientControls?.root?.stage != null
 	/**
 	 * Whether *any* helper is mid-redispatch of a canonical key.
 	 *
@@ -185,6 +206,81 @@ class UiControlHelper @JvmOverloads constructor(
 		return first
 	}
 
+	/** Keeps a stage-attached popup isolated and restores its opener when the popup closes. */
+	internal fun focusTransientControls(
+		root: Group,
+		preferred: Actor? = null,
+		useHelperFocus: Boolean = true,
+		onBack: () -> Unit,
+	): () -> Unit {
+		val scope = TransientControls(root, transientControls, focusedRoot, selectedActor, activated, useHelperFocus, onBack)
+		transientControls = scope
+		if (useHelperFocus) {
+			if (focusFirstIn(root, preferred) == null) selectedActor = emptySelection
+			if (!activated) activated = true
+		} else if (activated) {
+			activated = false
+		}
+		return { closeTransientControls(scope) }
+	}
+
+	private fun closeTransientControls(scope: TransientControls) {
+		scope.closed = true
+		if (transientControls !== scope) return
+		var previousScope = scope.previous
+		var restoreFrom = scope
+		while (previousScope?.closed == true) {
+			restoreFrom = previousScope
+			previousScope = previousScope.previous
+		}
+		transientControls = previousScope
+		val ownsFocusScope = focusedRoot === scope.root
+		if (ownsFocusScope) focusedRoot = restoreFrom.previousRoot
+		if (selectedActor.isDescendantOf(scope.root) || ownsFocusScope && selectedActor === emptySelection) {
+			val previousActor = restoreFrom.previouslySelected
+			if (canFocus(previousActor)) selectedActor = previousActor
+			else focusedRoot?.let { focusFirstIn(it) }
+		}
+		if ((ownsFocusScope || !scope.useHelperFocus) && activated != restoreFrom.previouslyActivated) {
+			activated = restoreFrom.previouslyActivated
+		}
+	}
+
+	private val transientInputHandler: (Int, Boolean, Boolean) -> Boolean = handler@{ keycode, down, controller ->
+		if (down) {
+			if (keycode == transientBackKey) return@handler true
+			val controls = transientControls?.takeIf { it.root.stage != null } ?: return@handler false
+			val action = if (controller) when (keycode) {
+				uiBindings.canonicalKeyFor(MetaUiAction.BACK) -> MetaUiAction.BACK
+				uiBindings.canonicalKeyFor(MetaUiAction.CONFIRM) -> MetaUiAction.CONFIRM
+				else -> null
+			} else uiBindings.actionForKey(keycode)
+			// A native list commits on keyDown. Its release must not re-open the control now behind it.
+			if (action == MetaUiAction.CONFIRM && !controls.useHelperFocus) {
+				if (nativeConfirmKey == -1) nativeConfirmKey = keycode
+				return@handler false
+			}
+			if (action != MetaUiAction.BACK) return@handler false
+			transientBackKey = keycode
+			if (hasTextEditingFocus()) {
+				(selectedActor.stage ?: focusedRoot?.stage)?.keyboardFocus = null
+			} else {
+				transientBackTarget = transientControls
+			}
+		} else {
+			if (keycode == nativeConfirmKey) {
+				nativeConfirmKey = -1
+				return@handler true
+			}
+			if (keycode != transientBackKey) return@handler false
+			transientBackKey = -1
+			val target = transientBackTarget
+			transientBackTarget = null
+			if (target != null && target === transientControls) target.onBack()
+		}
+		true
+	}
+
 	/** Keeps controller/keyboard focus anchored to the control most recently used by the pointer. */
 	fun focusFromPointer(target: Actor?) {
 		var current = target
@@ -249,6 +345,7 @@ class UiControlHelper @JvmOverloads constructor(
 
 	init {
 		metaInput.addGlobalInputProcessor(inputProcessor)
+		if (isPrimary) (metaInput as? MetaInput)?.transientUiInput = transientInputHandler
 	}
 
 	/**
@@ -265,12 +362,15 @@ class UiControlHelper @JvmOverloads constructor(
 		if (disposed) return
 		disposed = true
 		metaInput.removeGlobalInputProcessor(inputProcessor)
+		val source = metaInput as? MetaInput
+		if (source?.transientUiInput === transientInputHandler) source.transientUiInput = null
 		// By action rather than by iterating `repeatTasks`: libGDX's map iterators are cached and the build gate
 		// rejects them, and there are six actions.
 		for (index in MetaUiAction.entries.indices) cancelRepeat(MetaUiAction.entries[index])
 		setFocusedActor(null)
 		selectedActorBacking = emptySelection
 		focusedRoot = null
+		transientControls = null
 	}
 
 	private fun handleActionDown(action: MetaUiAction, keycode: Int) {
@@ -373,33 +473,36 @@ class UiControlHelper @JvmOverloads constructor(
 			action == MetaUiAction.NAVIGATE_RIGHT
 
 	private fun activateSelectedActor() {
+		val actor = selectedActor
+		val actorStage = actor.stage ?: return
 		if (
-			!activated || selectedActor.stage == null ||
+			!activated ||
 			Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) ||
 			Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) ||
-			selectedActor is Disableable && (selectedActor as Disableable).isDisabled
+			actor is Disableable && actor.isDisabled || !actor.isVisible
 		) return
 
-		val localX = selectedActor.width * 0.5f
-		val localY = selectedActor.height * 0.5f
+		val localX = actor.width * 0.5f
+		val localY = actor.height * 0.5f
 		clickPosition.set(localX, localY)
-		selectedActor.localToStageCoordinates(clickPosition)
+		actor.localToStageCoordinates(clickPosition)
 
-		selectedActor.fire(InputEvent().apply {
+		actor.fire(MetaSelectionEvent().apply {
 			button = Input.Buttons.LEFT
 			pointer = 0
 			stageX = clickPosition.x
 			stageY = clickPosition.y
 			type = InputEvent.Type.touchDown
-			stage = selectedActor.stage
+			stage = actorStage
 		})
-		selectedActor.fire(InputEvent().apply {
+		if (actor.stage !== actorStage) return
+		actor.fire(MetaSelectionEvent().apply {
 			button = Input.Buttons.LEFT
 			pointer = 0
 			stageX = clickPosition.x
 			stageY = clickPosition.y
 			type = InputEvent.Type.touchUp
-			stage = selectedActor.stage
+			stage = actorStage
 		})
 	}
 

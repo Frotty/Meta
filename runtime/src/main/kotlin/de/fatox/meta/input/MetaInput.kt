@@ -16,6 +16,8 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 	private val screenProcessors = SnapshotArray.with<InputProcessor>()
 	private val globalScrollListeners = SnapshotArray.with<ScrollListener>()
 	private val screenScrollListeners = SnapshotArray.with<ScrollListener>()
+	// The primary UI cursor gets first refusal while a popup temporarily owns the stage.
+	internal var transientUiInput: ((keycode: Int, down: Boolean, controller: Boolean) -> Boolean)? = null
 
 	// Exclusive input owners as a LIFO stack; the top receives all input. See MetaInputProcessor docs.
 	private val exclusiveProcessors = Array<InputProcessor>()
@@ -132,6 +134,9 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 			exclusiveProcessor.keyDown(keycode)
 			return false
 		}
+		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
+			transientUiInput?.invoke(keycode, true, controllerPlayer != null) == true
+		) return true
 		screenKeyListeners[keycode]?.dispatchAll { it.onDown() }
 		globalKeyListeners[keycode]?.dispatchAll { it.onDown() }
 		globalProcessors.dispatchAll { it.keyDown(keycode) }
@@ -156,6 +161,9 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 			exclusiveProcessor.keyUp(keycode)
 			return false
 		}
+		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
+			transientUiInput?.invoke(keycode, false, controllerPlayer != null) == true
+		) return true
 		screenKeyListeners[keycode]?.dispatchAll { it.onUp() }
 		globalKeyListeners[keycode]?.dispatchAll { it.onUp() }
 		globalProcessors.dispatchAll { it.keyUp(keycode) }

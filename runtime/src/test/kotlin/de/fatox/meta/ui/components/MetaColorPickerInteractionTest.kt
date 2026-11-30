@@ -158,8 +158,12 @@ internal class MetaColorPickerInteractionTest {
 		assertTrue(picker.state.hue.peek() != oldHue)
 		assertEquals(216f, picker.state.hue.peek(), 0.01f)
 		assertEquals(picker.colorValue.value, picker.preview.selectedColor)
-		assertTrue(picker.height < 520f)
-		assertTrue(picker.height >= picker.prefHeight)
+		assertTrue(picker.height < stage.height)
+		assertTrue(picker.hueField.height >= 180f)
+		val confirm = picker.findActor<Actor>("meta-color-picker.confirm")
+		val confirmBottom = confirm.localToStageCoordinates(Vector2()).y
+		val confirmTop = confirm.localToStageCoordinates(Vector2(0f, confirm.height)).y
+		assertTrue(confirmBottom >= 0f && confirmTop <= stage.height, "Confirm bounds: $confirmBottom to $confirmTop")
 		stage.dispose()
 		picker.dispose()
 	}
