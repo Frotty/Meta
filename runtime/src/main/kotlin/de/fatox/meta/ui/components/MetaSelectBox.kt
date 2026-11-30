@@ -2,6 +2,7 @@ package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
@@ -90,6 +91,16 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	 */
 	override fun newScrollPane(): SelectBoxScrollPane<T> {
 		return object : SelectBoxScrollPane<T>(this@MetaSelectBox) {
+			override fun setStage(stage: Stage?) {
+				val removedWhileOpen = this.stage != null && stage == null && list.isTouchable
+				super.setStage(stage)
+				if (removedWhileOpen) {
+					// Scene2D removes its stage listeners on detach but does not run onHide.
+					list.touchable = Touchable.disabled
+					finishClosing()
+				}
+			}
+
 			override fun newList(): List<T> {
 				return object : List<T>(this@MetaSelectBox.style.listStyle) {
 					init {
@@ -171,22 +182,28 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	override fun showScrollPane() {
 		refreshFontIfStale()
 		super.showScrollPane()
-		dropdownOpenValue.value = true
+	}
 
+	override fun onShow(scrollPane: Actor?, below: Boolean) {
+		super.onShow(scrollPane, below)
 		if (uiControlHelper.activated) {
 			wasHelperActive = true
 			uiControlHelper.activated = false
 		}
+		dropdownOpenValue.value = true
 	}
 
 	override fun onHide(scrollPane: Actor?) {
 		super.onHide(scrollPane)
-		dropdownOpenValue.value = false
+		finishClosing()
+	}
 
+	private fun finishClosing() {
 		if (wasHelperActive) {
-			uiControlHelper.activated = true
 			wasHelperActive = false
+			uiControlHelper.activated = true
 		}
+		dropdownOpenValue.value = false
 	}
 
 	override fun setSelected(item: T?) {

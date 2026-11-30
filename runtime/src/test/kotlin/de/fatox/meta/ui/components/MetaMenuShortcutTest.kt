@@ -9,6 +9,8 @@ import de.fatox.meta.reactive.signal
 import de.fatox.meta.test.MetaHeadlessUi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -17,6 +19,36 @@ import org.junit.jupiter.api.Test
 class MetaMenuShortcutTest {
 	@BeforeEach fun setUp() = MetaHeadlessUi.install()
 	@AfterEach fun tearDown() = MetaHeadlessUi.dispose()
+
+	@Test
+	fun `removing a menu bar or its popup releases the stage capture listener`() {
+		val stage = Stage()
+		try {
+			val menu = MetaMenu("File").apply { addItem(MetaMenuItem("Save")) }
+			val bar = MetaMenuBar().apply { addMenu(menu) }
+			val captureListeners = stage.root.captureListeners.size
+			stage.addActor(bar.table)
+			bar.toggle(menu)
+			assertSame(menu, bar.activeMenuValue.peek())
+			assertEquals(captureListeners + 1, stage.root.captureListeners.size)
+
+			bar.table.remove()
+			assertNull(menu.stage)
+			assertNull(bar.activeMenuValue.peek())
+			assertFalse(menu.openValue.peek())
+			assertEquals(captureListeners, stage.root.captureListeners.size)
+
+			stage.addActor(bar.table)
+			bar.toggle(menu)
+			assertTrue(menu.openValue.peek())
+			stage.root.removeActor(menu)
+			assertNull(bar.activeMenuValue.peek())
+			assertFalse(menu.openValue.peek())
+			assertEquals(captureListeners, stage.root.captureListeners.size)
+		} finally {
+			stage.dispose()
+		}
+	}
 
 	@Test
 	fun `rebound shortcuts repack the open popup and clear without leaving a gap`() {

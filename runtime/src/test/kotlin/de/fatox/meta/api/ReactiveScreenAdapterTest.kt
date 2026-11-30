@@ -1,5 +1,6 @@
 package de.fatox.meta.api
 
+import de.fatox.meta.reactive.onCleanup
 import de.fatox.meta.reactive.signal
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +26,64 @@ internal class ReactiveScreenAdapterTest {
 		assertEquals(listOf(0, 1, 2), screen.observed)
 		source.value = 3
 		assertEquals(listOf(0, 1, 2, 3), screen.observed)
+	}
+
+	@Test
+	fun `failed show tears down its partial presentation and can be retried`() {
+		val source = signal(0)
+		val observed = mutableListOf<Int>()
+		var shouldFail = true
+		var hiddenCount = 0
+		val failure = IllegalStateException("show failed")
+		val screen = object : ReactiveScreenAdapter() {
+			override fun onShown() {
+				reactiveScope.effect { observed.add(source()) }
+				if (shouldFail) throw failure
+			}
+
+			override fun onHidden() {
+				hiddenCount++
+			}
+		}
+
+		assertEquals(failure, assertFailsWith<IllegalStateException> { screen.show() })
+		assertEquals(1, hiddenCount)
+		source.value = 1
+		assertEquals(listOf(0), observed)
+
+		shouldFail = false
+		screen.show()
+		assertEquals(listOf(0, 1), observed)
+		screen.dispose()
+	}
+
+	@Test
+	fun `dispose calls its final hook even when hiding and scope cleanup fail`() {
+		val hiddenFailure = IllegalStateException("hide failed")
+		val cleanupFailure = IllegalArgumentException("cleanup failed")
+		var disposedCount = 0
+		val screen = object : ReactiveScreenAdapter() {
+			override fun onShown() {
+				reactiveScope.effect { onCleanup { throw cleanupFailure } }
+			}
+
+			override fun onHidden() {
+				throw hiddenFailure
+			}
+
+			override fun onDisposed() {
+				disposedCount++
+			}
+		}
+		screen.show()
+
+		val failure = assertFailsWith<IllegalStateException> { screen.dispose() }
+		assertEquals(hiddenFailure, failure)
+		assertEquals(listOf(cleanupFailure), failure.suppressed.toList())
+		assertEquals(1, disposedCount)
+		screen.dispose()
+		assertEquals(1, disposedCount)
+		assertFailsWith<IllegalStateException> { screen.show() }
 	}
 
 	@Test

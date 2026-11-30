@@ -356,7 +356,7 @@ class UiControlHelper @JvmOverloads constructor(
 
 	private fun navigate(action: MetaUiAction) {
 		if (!activated || !canMove) return
-		if ((selectedActor as? MetaUiActionHandler)?.handleMetaUiAction(action) == true) return
+		if (canFocus(selectedActor) && (selectedActor as? MetaUiActionHandler)?.handleMetaUiAction(action) == true) return
 		selectedActor = when (action) {
 			MetaUiAction.NAVIGATE_UP -> getNextY(up = true)
 			MetaUiAction.NAVIGATE_DOWN -> getNextY(up = false)
@@ -374,10 +374,9 @@ class UiControlHelper @JvmOverloads constructor(
 
 	private fun activateSelectedActor() {
 		if (
-			!activated || selectedActor.stage == null ||
+			!activated || !canFocus(selectedActor) ||
 			Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) ||
-			Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) ||
-			selectedActor is Disableable && (selectedActor as Disableable).isDisabled
+			Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
 		) return
 
 		val localX = selectedActor.width * 0.5f
@@ -485,8 +484,7 @@ class UiControlHelper @JvmOverloads constructor(
 	}
 
 	private fun canFocus(actor: Actor): Boolean =
-		actor.isVisible &&
-			actor.stage != null &&
+		actor.stage != null && actor.ascendantsVisible() &&
 			!(actor is Disableable && actor.isDisabled)
 
 	private fun isNavigable(actor: Actor): Boolean {

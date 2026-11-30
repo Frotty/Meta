@@ -22,28 +22,48 @@ abstract class ReactiveScreenAdapter : ScreenAdapter() {
 		if (shown) return
 		if (reactiveScope.isDisposed) reactiveScope = ReactiveScope()
 		shown = true
-		onShown()
+		try {
+			onShown()
+		} catch (failure: Throwable) {
+			runCleanup(failure) { hide() }
+			throw failure
+		}
 	}
 
 	final override fun hide() {
 		if (!shown) return
+		var failure: Throwable? = null
 		try {
 			onHidden()
+		} catch (error: Throwable) {
+			failure = error
+			throw error
 		} finally {
 			shown = false
-			reactiveScope.dispose()
+			runCleanup(failure) { reactiveScope.dispose() }
 		}
 	}
 
 	final override fun dispose() {
 		if (disposed) return
+		disposed = true
+		var failure: Throwable? = null
 		try {
-			if (shown) onHidden()
+			if (shown) hide() else reactiveScope.dispose()
+		} catch (error: Throwable) {
+			failure = error
+			throw error
 		} finally {
-			shown = false
-			reactiveScope.dispose()
-			disposed = true
-			onDisposed()
+			runCleanup(failure) { onDisposed() }
+		}
+	}
+
+	private inline fun runCleanup(priorFailure: Throwable?, cleanup: () -> Unit) {
+		try {
+			cleanup()
+		} catch (failure: Throwable) {
+			if (priorFailure == null) throw failure
+			if (failure !== priorFailure) priorFailure.addSuppressed(failure)
 		}
 	}
 

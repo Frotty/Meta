@@ -3,6 +3,7 @@ package de.fatox.meta.task
 import org.junit.jupiter.api.TestInstance
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -36,6 +37,35 @@ internal class MetaTaskManagerTest {
 		taskManager.undoLastTask()
 		taskManager.redoNextTask()
 		assertEquals(listOf("value_00"), state)
+	}
+
+	@Test
+	fun `failed redo can be retried without losing its history entry`() {
+		var fail = false
+		val task = object : MetaTask("Retryable task") {
+			override fun execute() {
+				check(!fail)
+				state.add("value")
+			}
+
+			override fun undo() {
+				state.removeLast()
+			}
+		}
+		taskManager.runTask(task)
+		taskManager.undoLastTask()
+
+		fail = true
+		assertFailsWith<IllegalStateException> { taskManager.redoNextTask() }
+		assertTrue(taskManager.canRedo.value)
+		assertFalse(taskManager.canUndo.value)
+		assertEquals(emptyList(), state)
+
+		fail = false
+		taskManager.redoNextTask()
+		assertEquals(listOf("value"), state)
+		assertFalse(taskManager.canRedo.value)
+		assertTrue(taskManager.canUndo.value)
 	}
 
 	@Test

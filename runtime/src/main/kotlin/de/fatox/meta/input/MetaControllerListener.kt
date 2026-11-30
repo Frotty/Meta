@@ -3,6 +3,7 @@ package de.fatox.meta.input
 import com.badlogic.gdx.controllers.Controller
 import com.badlogic.gdx.controllers.ControllerListener
 import com.badlogic.gdx.utils.Array
+import com.badlogic.gdx.utils.IntIntMap
 import com.badlogic.gdx.utils.IntSet
 import com.badlogic.gdx.utils.ObjectMap
 import de.fatox.meta.api.MetaInputProcessor
@@ -30,7 +31,8 @@ object MetaControllerListener : ControllerListener {
 	private val uiProfiles: MetaUiInputProfiles by lazyInject()
 	private val playerAssignments = ObjectMap<Controller, MetaPlayer>()
 	private val axisStates = ObjectMap<Controller, AxisState>()
-	private val heldRawButtons = ObjectMap<Controller, IntSet>()
+	// Retain the key chosen on press so rebinding a held button cannot redirect its release.
+	private val heldButtons = ObjectMap<Controller, IntIntMap>()
 	private val suppressedDownButtons = ObjectMap<Controller, IntSet>()
 	private val captureTargets = Array<ButtonCapture>()
 	private val scratchKeys = IntSet()
@@ -125,13 +127,11 @@ object MetaControllerListener : ControllerListener {
 		log.debug { "Controller disconnected." }
 		(metaInput as? MetaInput)?.devices?.controllerDisconnected(controller)
 		scratchKeys.clear()
-		val held = heldRawButtons.remove(controller)
+		val held = heldButtons.remove(controller)
 		if (held != null) {
-			held.forEachIntReentrant { code ->
-				if (suppressedDownButtons.get(controller)?.contains(code) != true) {
-					val key = keyFor(controller, code)
-					if (key != NO_KEY) scratchKeys.add(key)
-				}
+			val suppressed = suppressedDownButtons.get(controller)
+			held.forEachHeldButton { code, key ->
+				if (key != NO_KEY && suppressed?.contains(code) != true) scratchKeys.add(key)
 			}
 		}
 		axisStates.remove(controller)?.let { state ->
@@ -145,24 +145,31 @@ object MetaControllerListener : ControllerListener {
 
 	override fun buttonDown(controller: Controller, buttonCode: Int): Boolean {
 		(metaInput as? MetaInput)?.devices?.controllerUsed(controller)
-		val key = keyFor(controller, buttonCode)
-		val alreadyDown = key != NO_KEY && anyInputHolds(key)
-		heldOf(controller).add(buttonCode)
+		val held = heldOf(controller)
 		captureFor(controller)?.let { capture ->
+			held.put(buttonCode, NO_KEY)
 			suppressedPressesOf(controller).add(buttonCode)
 			capture.target(controller, buttonCode)
 			return true
 		}
+		if (held.containsKey(buttonCode)) {
+			return held.get(buttonCode, NO_KEY) != NO_KEY || suppressedDownButtons.get(controller)?.contains(buttonCode) == true
+		}
+		val key = keyFor(controller, buttonCode)
+		val alreadyDown = key != NO_KEY && anyInputHolds(key)
+		held.put(buttonCode, key)
 		if (key == NO_KEY) return false
 		if (!alreadyDown) emitKeyDown(key, playerOf(controller))
 		return true
 	}
 
 	override fun buttonUp(controller: Controller, buttonCode: Int): Boolean {
-		heldRawButtons.get(controller)?.remove(buttonCode)
+		val held = heldButtons.get(controller)
+		val tracked = held?.containsKey(buttonCode) == true
+		val heldKey = held?.remove(buttonCode, NO_KEY) ?: NO_KEY
 		if (suppressedDownButtons.get(controller)?.remove(buttonCode) == true) return true
 		if (captureFor(controller) != null) return true
-		val key = keyFor(controller, buttonCode)
+		val key = if (tracked) heldKey else keyFor(controller, buttonCode)
 		if (key == NO_KEY) return false
 		if (!anyInputHolds(key)) emitKeyUp(key, playerOf(controller))
 		return true
@@ -218,7 +225,7 @@ object MetaControllerListener : ControllerListener {
 	/** Releases and suppresses everything held by [player], or by everyone when null. */
 	private fun suspendPlayerInput(player: MetaPlayer?) {
 		scratchKeys.clear()
-		heldRawButtons.forEachEntryReentrant { controller, buttons ->
+		heldButtons.forEachEntryReentrant { controller, buttons ->
 			if (player == null || playerOf(controller) == player) {
 				suppressHeldButtons(controller, buttons)
 			}
@@ -237,7 +244,7 @@ object MetaControllerListener : ControllerListener {
 	/** Releases one controller before its player identity changes; later physical releases are swallowed. */
 	private fun suspendControllerInput(controller: Controller) {
 		scratchKeys.clear()
-		heldRawButtons.get(controller)?.let { suppressHeldButtons(controller, it) }
+		heldButtons.get(controller)?.let { suppressHeldButtons(controller, it) }
 		axisStates.remove(controller)?.let { state ->
 			if (state.horizontalKey != NO_KEY) scratchKeys.add(state.horizontalKey)
 			if (state.verticalKey != NO_KEY) scratchKeys.add(state.verticalKey)
@@ -245,27 +252,23 @@ object MetaControllerListener : ControllerListener {
 		scratchKeys.forEachIntReentrant { key -> if (!anyInputHolds(key)) emitKeyUp(key, playerForKey(key)) }
 	}
 
-	private fun suppressHeldButtons(controller: Controller, buttons: IntSet) {
+	private fun suppressHeldButtons(controller: Controller, buttons: IntIntMap) {
 		val suppressed = suppressedPressesOf(controller)
-		buttons.forEachIntReentrant { code ->
+		buttons.forEachHeldButton { code, key ->
 			// A captured press or an already-issued synthetic release owes no further key-up.
-			if (suppressed.add(code)) {
-				val key = keyFor(controller, code)
-				if (key != NO_KEY) scratchKeys.add(key)
-			}
+			if (suppressed.add(code) && key != NO_KEY) scratchKeys.add(key)
 		}
 	}
 
 	/** Whether a button or stick on any controller still holds this player-tagged key. */
 	private fun anyInputHolds(key: Int): Boolean {
 		var held = false
-		heldRawButtons.forEachEntryReentrant { controller, buttons ->
+		heldButtons.forEachEntryReentrant { controller, buttons ->
 			val suppressed = suppressedDownButtons.get(controller)
-			buttons.forEachIntReentrant { code ->
-				if (!held && suppressed?.contains(code) != true && keyFor(controller, code) == key) held = true
+			buttons.forEachHeldButton { code, pressedKey ->
+				if (pressedKey == key && suppressed?.contains(code) != true) return true
 			}
 		}
-		if (held) return true
 		axisStates.forEachEntryReentrant { _, state ->
 			if (state.horizontalKey == key || state.verticalKey == key) held = true
 		}
@@ -287,9 +290,17 @@ object MetaControllerListener : ControllerListener {
 		return IntSet().also { suppressedDownButtons.put(controller, it) }
 	}
 
-	private fun heldOf(controller: Controller): IntSet {
-		heldRawButtons.get(controller)?.let { return it }
-		return IntSet().also { heldRawButtons.put(controller, it) }
+	private fun heldOf(controller: Controller): IntIntMap {
+		heldButtons.get(controller)?.let { return it }
+		return IntIntMap().also { heldButtons.put(controller, it) }
+	}
+
+	private inline fun IntIntMap.forEachHeldButton(action: (code: Int, key: Int) -> Unit) {
+		val entries = IntIntMap.Entries(this)
+		while (entries.hasNext()) {
+			val entry = entries.next()
+			action(entry.key, entry.value)
+		}
 	}
 
 	private fun axisStateOf(controller: Controller): AxisState {

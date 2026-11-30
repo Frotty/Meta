@@ -36,8 +36,9 @@ class MetaTaskManager {
 
 	fun redoNextTask() {
 		if (currentIndex < taskHistoryStack.size - 1) {
-			currentIndex++
-			taskHistoryStack[currentIndex].run()
+			val nextIndex = currentIndex + 1
+			taskHistoryStack[nextIndex].run()
+			currentIndex = nextIndex
 			updateAvailability()
 		}
 	}
