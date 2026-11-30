@@ -8,6 +8,9 @@ import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.test.MetaHeadlessUi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,9 +24,7 @@ import kotlin.test.assertTrue
  * adopted Meta's UI layer without its `Game` class, and threw in a test, which is why there was no test. It now
  * reads [Meta.instanceOrNull], and every assertion below is made with that field never assigned.
  *
- * Frames are driven by hand rather than by a clock. A [SplashCallbacks.prepareAssets] worker would make the
- * result depend on how fast a thread starts, so these cover the GL-thread path; the worker phases have no branch
- * of their own beyond the one already covered by the status mapping.
+ * Frames are driven by hand. Worker tests synchronize with worker callbacks separately.
  */
 internal class SplashScreenTest {
 
@@ -248,6 +249,46 @@ internal class SplashScreenTest {
 			constructedOn[0],
 			"the font provider was built on the worker instead of the thread that started it",
 		)
+	}
+
+	@Test
+	fun `hiding a splash during preparation interrupts its worker and skips queueing`() {
+		val worker = AtomicReference<Thread>()
+		val preparing = CountDownLatch(1)
+		val finishPreparation = CountDownLatch(1)
+		val interrupted = CountDownLatch(1)
+		val queued = CountDownLatch(1)
+		var loaded = 0
+		val splash = SplashScreen(SplashCallbacks(
+			prepareAssets = {
+				worker.set(Thread.currentThread())
+				preparing.countDown()
+				try {
+					finishPreparation.await()
+				} catch (_: InterruptedException) {
+					// Preparation may catch an interrupt while releasing its own resources.
+					interrupted.countDown()
+				}
+			},
+			queueAssets = { queued.countDown() },
+			onLoaded = { loaded++ },
+		))
+
+		try {
+			splash.show()
+			repeat(60) { splash.render(frameSeconds) }
+			assertTrue(preparing.await(5, TimeUnit.SECONDS))
+			splash.hide()
+			assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+		} finally {
+			finishPreparation.countDown()
+			worker.get()?.join(5000)
+		}
+		assertFalse(worker.get().isAlive)
+		assertEquals(0L, interrupted.count)
+		assertEquals(1L, queued.count)
+		repeat(60) { splash.render(frameSeconds) }
+		assertEquals(0, loaded)
 	}
 
 	@Test

@@ -6,7 +6,6 @@ import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.debug
 import de.fatox.meta.api.model.RenderBufferData
-import de.fatox.meta.graphics.buffer.MRTFrameBuffer
 import de.fatox.meta.graphics.buffer.MetaFrameBuffer
 import de.fatox.meta.graphics.buffer.MultisampleFBO
 import de.fatox.meta.graphics.buffer.NoMetaFrameBuffer
@@ -25,23 +24,20 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 		metaFrameBuffer.dispose()
 
 		val targetsNum = metaShader.shaderHandle.targets.size
-		if (targetsNum > 1) {
-			// MRT Shader
-			metaFrameBuffer =
-				MRTFrameBuffer(width, height, targetsNum, data.hasDepth).also { colorTextures = it.colorBufferTextures }
-		} else {
-			// Regular Framebuffer
-			val builder = MultisampleFBO.FrameBufferBuilder(width, height)
+		val builder = MultisampleFBO.FrameBufferBuilder(width, height)
+		repeat(targetsNum) {
 			builder.addColorTextureAttachment(GL30.GL_RGBA8, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE)
-			if (data.hasDepth) {
-				builder.addDepthTextureAttachment(GL30.GL_DEPTH_COMPONENT32F, GL30.GL_FLOAT)
-			}
-			metaFrameBuffer =
-				builder.build().also {
-					colorTextures = Array<Texture>(1).apply {
-						add(requireNotNull(it.colorBufferTexture) { "Framebuffer has no color attachment" })
-					}
-				}
+		}
+		if (data.hasDepth) {
+			builder.addDepthTextureAttachment(GL30.GL_DEPTH_COMPONENT32F, GL30.GL_FLOAT)
+		}
+		val source = builder.build()
+		val target = requireNotNull(source.nonMultisampledFbo) { "Framebuffer has no resolve target" }
+		metaFrameBuffer = source
+		colorTextures = if (targetsNum > 1) {
+			target.textureAttachments
+		} else {
+			Array<Texture>(1).apply { add(target.colorBufferTexture) }
 		}
 	}
 
@@ -58,6 +54,8 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 
 	fun end() {
 		metaFrameBuffer.end()
+		val source = metaFrameBuffer as? MultisampleFBO ?: return
+		source.resolveAttachments(requireNotNull(source.nonMultisampledFbo))
 	}
 
 	@Deprecated("Viewport coordinates were never applied; use end()", ReplaceWith("end()"))

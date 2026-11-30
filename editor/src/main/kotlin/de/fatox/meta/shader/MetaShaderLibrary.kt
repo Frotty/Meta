@@ -30,37 +30,38 @@ class MetaShaderLibrary {
 	private fun notifyChanged() = _changes.updateInt { it + 1 }
 
 	val defaultShaderPath: String
-		get() = projectManager.relativize(metaShaders.first().shaderHandle)
+		get() = DEFAULT_SHADER_PATH
 
 	init {
 		projectManager.addOnLoadListener {
 			reloadProjectShaders()
 			false
 		}
-		if (projectManager.hasCurrentProject) {
-			reloadProjectShaders()
-		}
-		Gdx.app.postRunnable { this.loadProjectShaders() }
+		reloadProjectShaders()
 	}
 
 	private fun reloadProjectShaders() {
 		loadedShaders.clear()
 		metaShaders.clear()
-		val shader = loadShader(Gdx.files.internal(DEFAULT_SHADER_PATH), false)
-		loadedShaders.put(DEFAULT_SHADER_PATH, shader)
-		notifyChanged()
+		val defaultShader = requireNotNull(loadShader(Gdx.files.internal(DEFAULT_SHADER_PATH), false)) {
+			"Bundled default shader is missing its vertex or fragment source"
+		}
+		loadedShaders.put(DEFAULT_SHADER_PATH, defaultShader)
 		loadProjectShaders()
 	}
 
 	fun loadShader(shaderHandle: FileHandle, projectFile: Boolean): GLShaderHandle? {
 		val shaderData = json.fromJson(GLShaderData::class.java, shaderHandle.readString())
-		val projRoot = projectManager.currentProjectRoot
-		val vertHandle = projRoot.child(shaderData.vertexFilePath)
-		val fragHandle = projRoot.child(shaderData.fragmentFilePath)
+		val vertexPath = shaderData.vertexFilePath.replace('\\', '/')
+		val fragmentPath = shaderData.fragmentFilePath.replace('\\', '/')
+		val vertHandle = if (projectFile) projectManager.currentProjectRoot.child(vertexPath) else Gdx.files.internal(vertexPath)
+		val fragHandle = if (projectFile) projectManager.currentProjectRoot.child(fragmentPath) else Gdx.files.internal(fragmentPath)
 		if (vertHandle.exists() && !vertHandle.isDirectory && fragHandle.exists() && !fragHandle.isDirectory) {
 			val handle = GLShaderHandle(shaderHandle, vertHandle, fragHandle, shaderData)
-			metaShaders.add(handle)
-			loadedShaders.put(if (projectFile) projectManager.relativize(shaderHandle) else shaderHandle.path(), handle)
+			val key = if (projectFile) projectManager.relativize(shaderHandle) else shaderHandle.path()
+			val previous = loadedShaders.put(key, handle)
+			val index = metaShaders.indexOf(previous, true)
+			if (index >= 0) metaShaders[index] = handle else metaShaders.add(handle)
 			return handle
 		}
 		return null

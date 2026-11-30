@@ -86,56 +86,55 @@ class MultisampleFBO(var bufferBuilder: GLFrameBufferBuilder<out MultisampleFBO>
 	 * GL texture handles created via [createTexture] for this FBO's attachments; freed in [dispose].
 	 */
 	val textureHandles: IntArray = IntArray()
+	private val drawBuffer = BufferUtils.newIntBuffer(1)
+
 	/** Resolves and returns the first color attachment, or `null` when the framebuffer has none. */
 	val colorBufferTexture: Texture?
 		get() {
-			val nonMultisampledFbo = nonMultisampledFbo
-			if (nonMultisampledFbo == null) {
-				return null
-			}
-			Gdx.gl30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebufferHandle)
-			Gdx.gl30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, nonMultisampledFbo.framebufferHandle)
-			Gdx.gl30.glBlitFramebuffer(
-				0, 0, width, height, 0, 0, width, height, GL30.GL_COLOR_BUFFER_BIT, GL30.GL_NEAREST
-			)
-			Gdx.gl30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0)
-			Gdx.gl30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0)
-			FrameBuffer.unbind()
-			return nonMultisampledFbo.colorBufferTexture
+			val target = nonMultisampledFbo ?: return null
+			resolveAttachments(target)
+			return target.colorBufferTexture
 		}
 
 	/**
 	 * Return the Texture attachments attached to the fbo
 	 */
 	fun getTextureAttachments(): Array<Texture> {
-		checkError(Gdx.gl.glGetError())
-		FrameBuffer.unbind()
-		Gdx.gl30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebufferHandle)
-		Gdx.gl30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, nonMultisampledFbo!!.framebufferHandle)
-		val intBuffer = BufferUtils.newIntBuffer(1)
-		for (i in 0 until textureAttachments) {
-			if (i == textureAttachments - 1 && textureAttachments > 1) {
-				Gdx.gl30.glReadBuffer(GL30.GL_NONE)
-				intBuffer.put(GL30.GL_NONE)
-				checkError(Gdx.gl.glGetError())
-			} else {
-				Gdx.gl30.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0 + i)
-				intBuffer.put(GL30.GL_COLOR_ATTACHMENT0 + i)
+		val target = requireNotNull(nonMultisampledFbo) { "Framebuffer has no resolve target" }
+		resolveAttachments(target)
+		return target.textureAttachments
+	}
+
+	internal fun resolveAttachments(target: FrameBuffer) {
+		val gl = Gdx.gl30
+		gl.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebufferHandle)
+		gl.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.framebufferHandle)
+		try {
+			val specs = bufferBuilder.textureAttachmentSpecs
+			var colorIndex = 0
+			var hasDepthTexture = false
+			for (index in 0 until specs.size) {
+				val spec = specs[index]
+				when {
+					spec.isDepth -> hasDepthTexture = true
+					spec.isColorTexture -> {
+						val attachment = GL30.GL_COLOR_ATTACHMENT0 + colorIndex++
+						gl.glReadBuffer(attachment)
+						drawBuffer.put(0, attachment)
+						gl.glDrawBuffers(1, drawBuffer)
+						blit(GL30.GL_COLOR_BUFFER_BIT)
+					}
+				}
 			}
-			intBuffer.rewind()
-			Gdx.gl30.glDrawBuffers(1, intBuffer)
-			if (i == textureAttachments - 1 && textureAttachments > 1) {
-				Gdx.gl30.glBlitFramebuffer(
-					0, 0, width, height, 0, 0, width, height, GL30.GL_DEPTH_BUFFER_BIT, GL30.GL_NEAREST
-				)
-			} else {
-				Gdx.gl30.glBlitFramebuffer(
-					0, 0, width, height, 0, 0, width, height, GL30.GL_COLOR_BUFFER_BIT, GL30.GL_NEAREST
-				)
-			}
+			if (hasDepthTexture) blit(GL30.GL_DEPTH_BUFFER_BIT)
+			checkError(Gdx.gl.glGetError())
+		} finally {
+			unbind()
 		}
-		FrameBuffer.unbind()
-		return nonMultisampledFbo!!.textureAttachments
+	}
+
+	private fun blit(mask: Int) {
+		Gdx.gl30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, GL30.GL_NEAREST)
 	}
 
 	override fun getFBO(): Int {
