@@ -14,6 +14,8 @@ import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.input.MetaControllerListener
 import de.fatox.meta.input.MetaInput
 import de.fatox.meta.input.MetaPlayer
+import de.fatox.meta.input.MetaUiAction
+import de.fatox.meta.input.MetaUiInputBindings
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.RecordingUiManager
 import de.fatox.meta.ui.UiControlHelper
@@ -130,6 +132,38 @@ class MetaTransientControllerNavigationTest {
 		assertFalse(focus.activated)
 		assertFalse(focus.hasTransientControls)
 		assertSame(origin, focus.selectedActor)
+	}
+
+	@Test
+	fun `editing keeps a rebound keyboard Back key while controller Back releases focus`() {
+		val bindings = inject<MetaUiInputBindings>()
+		bindings.setKeyboardKeys(MetaUiAction.BACK, Keys.B, Keys.BACKSPACE)
+		controller.addGlobalInputProcessor(stage)
+		val field = MetaTextField()
+		val popup = MetaTable().apply { add(field) }
+		stage.addActor(popup)
+		var closed = false
+		val release = focus.focusTransientControls(popup) { closed = true }
+		try {
+			stage.keyboardFocus = field
+			controller.keyDown(Keys.B)
+			controller.keyTyped('b')
+			controller.keyUp(Keys.B)
+			assertSame(field, stage.keyboardFocus)
+			assertEquals("b", field.text)
+			controller.keyDown(Keys.BACKSPACE)
+			controller.keyTyped('\b')
+			controller.keyUp(Keys.BACKSPACE)
+			assertSame(field, stage.keyboardFocus)
+			assertEquals("", field.text)
+			press(Keys.ESCAPE)
+			assertEquals(null, stage.keyboardFocus)
+			assertFalse(closed)
+			press(Keys.ESCAPE)
+			assertTrue(closed)
+		} finally {
+			release()
+		}
 	}
 
 	@Test

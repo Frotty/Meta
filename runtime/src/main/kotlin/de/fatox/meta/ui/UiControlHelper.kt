@@ -96,6 +96,7 @@ class UiControlHelper @JvmOverloads constructor(
 	private var focusedRoot: Group? = null
 	private var transientControls: TransientControls? = null
 	private var transientBackKey = -1
+	private var transientBackFromController = false
 	private var transientBackTarget: TransientControls? = null
 	private var nativeConfirmKey = -1
 
@@ -248,8 +249,11 @@ class UiControlHelper @JvmOverloads constructor(
 
 	private val transientInputHandler: (Int, Boolean, Boolean) -> Boolean = handler@{ keycode, down, controller ->
 		if (down) {
-			if (keycode == transientBackKey) return@handler true
-			val controls = transientControls?.takeIf { it.root.stage != null } ?: return@handler false
+			val controls = transientControls ?: return@handler false
+			val stage = controls.root.stage ?: return@handler false
+			val editing = stage.keyboardFocus is TextField
+			if (!controller && editing) return@handler false
+			if (keycode == transientBackKey && controller == transientBackFromController) return@handler true
 			val action = if (controller) when (keycode) {
 				uiBindings.canonicalKeyFor(MetaUiAction.BACK) -> MetaUiAction.BACK
 				uiBindings.canonicalKeyFor(MetaUiAction.CONFIRM) -> MetaUiAction.CONFIRM
@@ -261,9 +265,11 @@ class UiControlHelper @JvmOverloads constructor(
 				return@handler false
 			}
 			if (action != MetaUiAction.BACK) return@handler false
+			if (transientBackKey != -1) return@handler true
 			transientBackKey = keycode
-			if (hasTextEditingFocus()) {
-				(selectedActor.stage ?: focusedRoot?.stage)?.keyboardFocus = null
+			transientBackFromController = controller
+			if (editing) {
+				stage.keyboardFocus = null
 			} else {
 				transientBackTarget = transientControls
 			}
@@ -272,7 +278,7 @@ class UiControlHelper @JvmOverloads constructor(
 				nativeConfirmKey = -1
 				return@handler true
 			}
-			if (keycode != transientBackKey) return@handler false
+			if (keycode != transientBackKey || controller != transientBackFromController) return@handler false
 			transientBackKey = -1
 			val target = transientBackTarget
 			transientBackTarget = null
