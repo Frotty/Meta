@@ -7,12 +7,14 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
+import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.Widget
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.utils.Disposable
 import de.fatox.meta.api.extensions.cursorPointer
 import de.fatox.meta.api.extensions.onChange
 import de.fatox.meta.api.extensions.tooltip
+import de.fatox.meta.injection.MetaInject.Companion.injectOrNull
 import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.reactive.FloatSignal
@@ -24,10 +26,13 @@ import de.fatox.meta.ui.MetaButtonTier
 import de.fatox.meta.ui.MetaControlSize
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
+import de.fatox.meta.ui.UiControlHelper
 import de.fatox.meta.ui.bindText
 import de.fatox.meta.ui.windows.MetaWindow
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Compact Meta-owned HSV + RGBA color picker. */
 open class MetaColorPicker @JvmOverloads constructor(
@@ -40,11 +45,18 @@ open class MetaColorPicker @JvmOverloads constructor(
 	private val parsedColor = Color()
 	internal val state = MetaColorState()
 	private val scope = ReactiveScope()
+	private var releaseNavigation: (() -> Unit)? = null
 	private val mutableColorValue: Signal<Color> = signal(working.cpy()) { a, b -> a == b }
 	val colorValue: ReactiveValue<Color> get() = mutableColorValue
 	internal val colorField = MetaColorField(state, ::publishUserChange)
 	internal val hueField = MetaHueField(state, ::publishUserChange)
 	internal val preview = MetaColorSwatch()
+	internal val hueSlider = MetaColorRampSlider(0f, 360f, 1f) { position, out ->
+		MetaHsv.toColor(position * 360f, 1f, 1f, 1f, out)
+	}
+	internal val saturationSlider = MetaColorRampSlider(0f, 1f, 0.01f) { position, out ->
+		MetaHsv.toColor(state.hue.peekFloat(), position, state.value.peekFloat(), 1f, out)
+	}
 	internal val brightnessSlider = MetaColorRampSlider(0f, 1f, 0.01f) { position, out ->
 		MetaHsv.toColor(state.hue.peekFloat(), state.saturation.peekFloat(), position, 1f, out)
 	}
@@ -90,7 +102,7 @@ open class MetaColorPicker @JvmOverloads constructor(
 				state.setColor(original, isAllowAlphaEdit)
 				metaListener?.reset(selectedColor, original.cpy())
 			}, shrink = 0f)
-			addItem(MetaTextButton("OK", tier = MetaButtonTier.PRIMARY).onChange {
+			addItem(MetaTextButton("OK", tier = MetaButtonTier.PRIMARY).apply { name = "meta-color-picker.confirm" }.onChange {
 				try {
 					metaListener?.finished(selectedColor)
 				} finally {
@@ -109,6 +121,9 @@ open class MetaColorPicker @JvmOverloads constructor(
 		).apply {
 			addItem(colorArea, basisHeight = COLOR_FIELD_HEIGHT, minWidth = COLOR_FIELD_WIDTH + MetaSpacing.SM + HUE_FIELD_WIDTH)
 			addItem(preview, basisHeight = PREVIEW_HEIGHT, grow = 0f)
+			addItem(sliderRow("Hue", hueSlider, state.hue) { "${(it + 0.5f).toInt()}°" },
+				basisHeight = SLIDER_ROW_HEIGHT, grow = 0f)
+			addItem(sliderRow("Saturation", saturationSlider, state.saturation), basisHeight = SLIDER_ROW_HEIGHT, grow = 0f)
 			addItem(sliderRow("Brightness", brightnessSlider, state.value), basisHeight = SLIDER_ROW_HEIGHT, grow = 0f)
 			if (isAllowAlphaEdit) {
 				addItem(sliderRow("Alpha", alphaSlider, state.alpha), basisHeight = SLIDER_ROW_HEIGHT, grow = 0f)
@@ -130,16 +145,10 @@ open class MetaColorPicker @JvmOverloads constructor(
 			}
 		})
 
-		scope.subscribe(brightnessSlider.valueSignal) {
-			if (syncingPresentation) return@subscribe
-			state.value.floatValue = brightnessSlider.valueSignal.peekFloat()
-			publishUserChange()
-		}
-		scope.subscribe(alphaSlider.valueSignal) {
-			if (syncingPresentation || !isAllowAlphaEdit) return@subscribe
-			state.alpha.floatValue = alphaSlider.valueSignal.peekFloat()
-			publishUserChange()
-		}
+		bindSlider(hueSlider, state.hue)
+		bindSlider(saturationSlider, state.saturation)
+		bindSlider(brightnessSlider, state.value)
+		if (isAllowAlphaEdit) bindSlider(alphaSlider, state.alpha)
 		scope.effect("MetaColorPicker.presentation") {
 			state.hue.floatValue
 			state.saturation.floatValue
@@ -169,9 +178,39 @@ open class MetaColorPicker @JvmOverloads constructor(
 
 	override fun close() = cancelPicker()
 
+	override fun setStage(stage: Stage?) {
+		val previous = this.stage
+		if (stage == null) {
+			releaseNavigation?.invoke()
+			releaseNavigation = null
+		}
+		super.setStage(stage)
+		if (stage != null && previous !== stage) {
+			releaseNavigation = injectOrNull<UiControlHelper>()?.focusTransientControls(this, hueSlider.slider, onBack = ::close)
+		}
+	}
+
+	private fun bindSlider(slider: MetaColorRampSlider, channel: FloatSignal) {
+		slider.valueSignal.floatValue = channel.peekFloat()
+		scope.subscribe(slider.valueSignal) {
+			if (syncingPresentation) return@subscribe
+			val step = slider.slider.stepSize
+			val current = channel.peekFloat()
+			val displayedChannel = (current / step).roundToInt() * step
+			val value = slider.valueSignal.peekFloat()
+			// Programmatic updates may be delivered after the presentation effect finishes. The slider's rounded
+			// display value must never replace an exact value entered via the text field or loaded from a document.
+			if (abs(current - value) < 0.0001f || abs(displayedChannel - value) < 0.0001f) return@subscribe
+			channel.floatValue = value
+			publishUserChange()
+		}
+	}
+
 	private fun syncPresentation() {
 		state.toColor(working)
 		syncingPresentation = true
+		hueSlider.valueSignal.floatValue = state.hue.peekFloat()
+		saturationSlider.valueSignal.floatValue = state.saturation.peekFloat()
 		brightnessSlider.valueSignal.floatValue = state.value.peekFloat()
 		if (isAllowAlphaEdit) alphaSlider.valueSignal.floatValue = state.alpha.peekFloat()
 		colorInput.setText(formatInput())
@@ -199,9 +238,10 @@ open class MetaColorPicker @JvmOverloads constructor(
 		label: String,
 		slider: Actor,
 		value: FloatSignal,
+		formatValue: (Float) -> String = { "${(it * 100f + 0.5f).toInt()}%" },
 	): MetaFlexBox {
 		val valueLabel = MetaLabel("", MetaType.CAPTION)
-		scope.bindText(valueLabel) { "${(value.floatValue * 100f + 0.5f).toInt()}%" }
+		scope.bindText(valueLabel) { formatValue(value.floatValue) }
 		return MetaFlexBox(mainGap = MetaSpacing.SM, align = MetaFlexAlign.CENTER).apply {
 			addItem(MetaLabel(label, MetaType.CAPTION), basisWidth = SLIDER_LABEL_WIDTH, shrink = 0f)
 			addItem(slider, grow = 1f, minWidth = 0f)
@@ -237,16 +277,18 @@ open class MetaColorPicker @JvmOverloads constructor(
 		scope.dispose()
 		colorField.dispose()
 		hueField.dispose()
+		hueSlider.dispose()
+		saturationSlider.dispose()
 		brightnessSlider.dispose()
 		alphaSlider.dispose()
 	}
 
 	private companion object {
 		const val COLOR_FIELD_WIDTH = 360f
-		const val COLOR_FIELD_HEIGHT = 210f
+		const val COLOR_FIELD_HEIGHT = 192f
 		const val HUE_FIELD_WIDTH = 28f
 		const val PREVIEW_HEIGHT = 36f
-		const val SLIDER_ROW_HEIGHT = 36f
+		const val SLIDER_ROW_HEIGHT = 30f
 		const val SLIDER_LABEL_WIDTH = 84f
 		const val SLIDER_VALUE_WIDTH = 44f
 	}
