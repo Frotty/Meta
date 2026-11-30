@@ -219,7 +219,8 @@ fun interface SplashStartupLoad {
  * callback here does not widen that matrix again.
  */
 data class SplashCallbacks(
-	/** Discovery and queue construction, run in order on a low-priority worker. Neither may touch GL or scene2d. */
+	/** Discovery and queue construction, run in order on a low-priority worker. Neither may touch GL or scene2d.
+	 * An abandoned splash interrupts the worker and skips any subsequent startup work. */
 	val prepareAssets: (() -> Unit)? = null,
 	val queueAssets: (() -> Unit)? = null,
 	/** The application's own GL-thread startup work, advanced in slices. See [SplashStartupLoad]. */
@@ -356,10 +357,13 @@ class SplashScreen private constructor(
 	private var transitionStarted = false
 	private var transitionPreparationStarted = false
 	private var skippedLoadingFrames = 0
+	private var preparationThread: Thread? = null
+	@Volatile private var disposed = false
 	@Volatile private var preparationComplete = false
 	@Volatile private var preparationFailure: Throwable? = null
 
 	override fun show() {
+		if (disposed) return
 		createTextures()
 		createText()
 		updateProjection()
@@ -369,6 +373,10 @@ class SplashScreen private constructor(
 	}
 
 	override fun dispose() {
+		if (disposed) return
+		disposed = true
+		if (!transitionStarted) preparationThread?.interrupt()
+		preparationThread = null
 		ringTexture?.dispose()
 		ringTexture = null
 		pixelTexture?.dispose()
@@ -390,6 +398,7 @@ class SplashScreen private constructor(
 	override fun hide() = dispose()
 
 	override fun render(delta: Float) {
+		if (disposed) return
 		val animationDelta = delta.coerceIn(0f, MAX_DELTA)
 		elapsed += animationDelta
 		phaseElapsed += animationDelta
@@ -416,7 +425,7 @@ class SplashScreen private constructor(
 	}
 
 	override fun resize(width: Int, height: Int) {
-		updateProjection()
+		if (!disposed) updateProjection()
 	}
 
 	private fun drawLoadingPanel(visualAlpha: Float) {
@@ -634,12 +643,12 @@ class SplashScreen private constructor(
 		// unsynchronized maps and hands out `LazyThreadSafetyMode.NONE` delegates, so a worker resolving a service
 		// while this thread resolves another can build two of something or publish one half-initialized.
 		val fonts = fontProvider
-		Thread({
+		val worker = Thread({
 			try {
-				preparation.task.invoke()
-				assetQueue?.task?.invoke()
+				if (!disposed) preparation.task.invoke()
+				if (!disposed) assetQueue?.task?.invoke()
 			} catch (failure: Throwable) {
-				preparationFailure = failure
+				if (!disposed) preparationFailure = failure
 			} finally {
 				preparationComplete = true
 			}
@@ -652,13 +661,17 @@ class SplashScreen private constructor(
 			// Reading and parsing a TrueType file needs no graphics device (Meta's icon face is 599 KB), so it
 			// belongs here. Rasterizing and uploading stay on the GL thread, which is why only the file work moves.
 			// A face the GL thread reaches first is simply opened there; the provider serializes the two.
-			runCatching { fonts.prepareFaces() }
-				.onFailure { splashLog.warn("Could not pre-open the configured fonts; they open on first use", it) }
+			if (!disposed) {
+				runCatching { fonts.prepareFaces() }.onFailure {
+					if (!disposed) splashLog.warn("Could not pre-open the configured fonts; they open on first use", it)
+				}
+			}
 		}, PREPARATION_THREAD_NAME).apply {
 			isDaemon = true
 			priority = Thread.MIN_PRIORITY
-			start()
 		}
+		preparationThread = worker
+		worker.start()
 	}
 
 	private fun enterPhase(next: SplashPhase) {

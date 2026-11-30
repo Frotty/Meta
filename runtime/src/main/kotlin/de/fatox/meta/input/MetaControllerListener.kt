@@ -35,8 +35,6 @@ object MetaControllerListener : ControllerListener {
 	private val heldButtons = ObjectMap<Controller, IntIntMap>()
 	private val suppressedDownButtons = ObjectMap<Controller, IntSet>()
 	private val captureTargets = Array<ButtonCapture>()
-	private val scratchKeys = IntSet()
-	private val scratchControllers = Array<Controller>()
 
 	var deadzone = 0.39f
 
@@ -46,8 +44,8 @@ object MetaControllerListener : ControllerListener {
 	fun assignPlayer(controller: Controller, player: MetaPlayer) {
 		val previous = playerOf(controller)
 		if (previous == player) return
-		suspendControllerInput(controller)
 		if (player == MetaPlayer.ONE) playerAssignments.remove(controller) else playerAssignments.put(controller, player)
+		releaseControllerInput(controller)
 	}
 
 	/** Returns the explicit assignment, or [MetaPlayer.ONE] for an unassigned controller. */
@@ -58,10 +56,9 @@ object MetaControllerListener : ControllerListener {
 
 	/** Restores every controller assignment to player one, releasing translated input first. */
 	fun clearPlayerAssignments() {
-		scratchControllers.clear()
-		playerAssignments.forEachEntryReentrant { controller, _ -> scratchControllers.add(controller) }
-		for (index in 0 until scratchControllers.size) clearPlayerAssignment(scratchControllers[index])
-		scratchControllers.clear()
+		val controllers = Array<Controller>(playerAssignments.size)
+		playerAssignments.forEachEntryReentrant { controller, _ -> controllers.add(controller) }
+		for (index in 0 until controllers.size) clearPlayerAssignment(controllers[index])
 	}
 
 	/** True while any global or player-scoped raw-button capture is registered. */
@@ -83,9 +80,9 @@ object MetaControllerListener : ControllerListener {
 	fun captureButtons(player: MetaPlayer, target: (Controller, Int) -> Unit) = registerCapture(player, target)
 
 	private fun registerCapture(player: MetaPlayer?, target: (Controller, Int) -> Unit) {
-		suspendPlayerInput(player)
 		removeCapture(player, target)
 		captureTargets.add(ButtonCapture(player, target))
+		suspendPlayerInput(player)
 	}
 
 	/** Drops every capture. Outstanding physical releases remain suppressed. */
@@ -126,21 +123,18 @@ object MetaControllerListener : ControllerListener {
 	override fun disconnected(controller: Controller) {
 		log.debug { "Controller disconnected." }
 		(metaInput as? MetaInput)?.devices?.controllerDisconnected(controller)
-		scratchKeys.clear()
+		val releasedKeys = IntSet()
 		val held = heldButtons.remove(controller)
 		if (held != null) {
 			val suppressed = suppressedDownButtons.get(controller)
 			held.forEachHeldButton { code, key ->
-				if (key != NO_KEY && suppressed?.contains(code) != true) scratchKeys.add(key)
+				if (key != NO_KEY && suppressed?.contains(code) != true) releasedKeys.add(key)
 			}
 		}
-		axisStates.remove(controller)?.let { state ->
-			if (state.horizontalKey != NO_KEY) scratchKeys.add(state.horizontalKey)
-			if (state.verticalKey != NO_KEY) scratchKeys.add(state.verticalKey)
-		}
+		axisStates.remove(controller)?.collectHeldKeys(releasedKeys)
 		suppressedDownButtons.remove(controller)
 		playerAssignments.remove(controller)
-		scratchKeys.forEachIntReentrant { key -> if (!anyInputHolds(key)) emitKeyUp(key, playerForKey(key)) }
+		emitReleasedKeys(releasedKeys)
 	}
 
 	override fun buttonDown(controller: Controller, buttonCode: Int): Boolean {
@@ -177,9 +171,11 @@ object MetaControllerListener : ControllerListener {
 
 	override fun axisMoved(controller: Controller, axisCode: Int, value: Float): Boolean {
 		if (captureFor(controller) != null) return false
-		val bindings = bindingsFor(playerOf(controller))
+		val player = playerOf(controller)
+		val bindings = bindingsFor(player)
 		if (!bindings.axisNavigationEnabled) return false
 		val verticalChanged = checkVertical(controller, bindings)
+		if (captureFor(controller) != null || playerOf(controller) != player) return verticalChanged
 		val horizontalChanged = checkHorizontal(controller, bindings)
 		return verticalChanged || horizontalChanged
 	}
@@ -215,6 +211,8 @@ object MetaControllerListener : ControllerListener {
 		if (oldKey != NO_KEY && !anyInputHolds(oldKey)) emitKeyUp(oldKey, player)
 		if (newKey != NO_KEY) {
 			(metaInput as? MetaInput)?.devices?.controllerUsed(controller)
+			// The release or device change can open a capture or reassign the controller.
+			if (captureFor(controller) != null || axisStates.get(controller) !== state) return true
 			val alreadyDown = anyInputHolds(newKey)
 			if (vertical) state.verticalKey = newKey else state.horizontalKey = newKey
 			if (!alreadyDown) emitKeyDown(newKey, player)
@@ -224,39 +222,40 @@ object MetaControllerListener : ControllerListener {
 
 	/** Releases and suppresses everything held by [player], or by everyone when null. */
 	private fun suspendPlayerInput(player: MetaPlayer?) {
-		scratchKeys.clear()
+		// Key-up dispatch can synchronously open or close another capture.
+		val releasedKeys = IntSet()
 		heldButtons.forEachEntryReentrant { controller, buttons ->
 			if (player == null || playerOf(controller) == player) {
-				suppressHeldButtons(controller, buttons)
+				suppressHeldButtons(controller, buttons, releasedKeys)
 			}
 		}
 		axisStates.forEachEntryReentrant { controller, state ->
 			if (player == null || playerOf(controller) == player) {
-				if (state.horizontalKey != NO_KEY) scratchKeys.add(state.horizontalKey)
-				if (state.verticalKey != NO_KEY) scratchKeys.add(state.verticalKey)
+				state.collectHeldKeys(releasedKeys)
 				state.horizontalKey = NO_KEY
 				state.verticalKey = NO_KEY
 			}
 		}
-		scratchKeys.forEachIntReentrant { key -> emitKeyUp(key, playerForKey(key)) }
+		emitReleasedKeys(releasedKeys)
 	}
 
-	/** Releases one controller before its player identity changes; later physical releases are swallowed. */
-	private fun suspendControllerInput(controller: Controller) {
-		scratchKeys.clear()
-		heldButtons.get(controller)?.let { suppressHeldButtons(controller, it) }
-		axisStates.remove(controller)?.let { state ->
-			if (state.horizontalKey != NO_KEY) scratchKeys.add(state.horizontalKey)
-			if (state.verticalKey != NO_KEY) scratchKeys.add(state.verticalKey)
-		}
-		scratchKeys.forEachIntReentrant { key -> if (!anyInputHolds(key)) emitKeyUp(key, playerForKey(key)) }
+	/** Releases the keys from the previous assignment; their later physical releases are swallowed. */
+	private fun releaseControllerInput(controller: Controller) {
+		val releasedKeys = IntSet()
+		heldButtons.get(controller)?.let { suppressHeldButtons(controller, it, releasedKeys) }
+		axisStates.remove(controller)?.collectHeldKeys(releasedKeys)
+		emitReleasedKeys(releasedKeys)
 	}
 
-	private fun suppressHeldButtons(controller: Controller, buttons: IntIntMap) {
+	private fun emitReleasedKeys(releasedKeys: IntSet) {
+		releasedKeys.forEachIntReentrant { key -> if (!anyInputHolds(key)) emitKeyUp(key, playerForKey(key)) }
+	}
+
+	private fun suppressHeldButtons(controller: Controller, buttons: IntIntMap, releasedKeys: IntSet) {
 		val suppressed = suppressedPressesOf(controller)
 		buttons.forEachHeldButton { code, key ->
 			// A captured press or an already-issued synthetic release owes no further key-up.
-			if (suppressed.add(code) && key != NO_KEY) scratchKeys.add(key)
+			if (suppressed.add(code) && key != NO_KEY) releasedKeys.add(key)
 		}
 	}
 
@@ -323,6 +322,11 @@ object MetaControllerListener : ControllerListener {
 	private class AxisState {
 		var horizontalKey = NO_KEY
 		var verticalKey = NO_KEY
+
+		fun collectHeldKeys(keys: IntSet) {
+			if (horizontalKey != NO_KEY) keys.add(horizontalKey)
+			if (verticalKey != NO_KEY) keys.add(verticalKey)
+		}
 	}
 
 	private class ButtonCapture(

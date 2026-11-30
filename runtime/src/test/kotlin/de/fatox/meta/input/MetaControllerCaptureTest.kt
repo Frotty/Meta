@@ -333,6 +333,55 @@ internal class MetaControllerCaptureTest {
 	}
 
 	@Test
+	fun `a release callback can replace a capture without dropping the other held releases`() {
+		val confirm = controller.mapping.buttonA
+		val back = controller.mapping.buttonB
+		MetaControllerListener.buttonDown(controller, confirm)
+		MetaControllerListener.buttonDown(controller, back)
+		assertEquals(2, input.keysDown.size)
+		var capturedBy = ""
+		val outer: (Controller, Int) -> Unit = { _, _ -> capturedBy = "outer" }
+		val inner: (Controller, Int) -> Unit = { _, _ -> capturedBy = "inner" }
+		input.onKeyUp = {
+			input.onKeyUp = {}
+			MetaControllerListener.releaseCapture(outer)
+			MetaControllerListener.captureButtons(inner)
+		}
+
+		MetaControllerListener.captureButtons(outer)
+		MetaControllerListener.buttonUp(controller, confirm)
+		MetaControllerListener.buttonUp(controller, back)
+		MetaControllerListener.buttonDown(controller, confirm)
+		MetaControllerListener.buttonUp(controller, confirm)
+		MetaControllerListener.releaseCapture(inner)
+
+		assertEquals(input.keysDown.sorted(), input.keysUp.sorted())
+		assertEquals("inner", capturedBy)
+		assertFalse(MetaControllerListener.capturing)
+	}
+
+	@Test
+	fun `reversing the stick does not navigate inside a capture opened by the release`() {
+		val axis = bindings.verticalAxis
+		controller.axes[axis] = -1f
+		MetaControllerListener.axisMoved(controller, axis, -1f)
+		val capture: (Controller, Int) -> Unit = { _, _ -> }
+		input.onKeyUp = {
+			input.onKeyUp = {}
+			MetaControllerListener.captureButtons(capture)
+		}
+
+		controller.axes[axis] = 1f
+		MetaControllerListener.axisMoved(controller, axis, 1f)
+		MetaControllerListener.releaseCapture(capture)
+		controller.axes[axis] = 0f
+		MetaControllerListener.axisMoved(controller, axis, 0f)
+
+		assertEquals(listOf(Input.Keys.UP), input.keysDown)
+		assertEquals(input.keysDown, input.keysUp)
+	}
+
+	@Test
 	fun `a button held when a capture starts has its release consumed`() {
 		// The press was translated before the capture existed and the release will not be, so without care the
 		// release emits an unmatched canonical key-up once the capture ends - activating whatever is focused behind
@@ -631,6 +680,7 @@ internal class MetaControllerCaptureTest {
 	private class RecordingInput : MetaInputProcessor {
 		val keysDown = ArrayList<Int>()
 		val keysUp = ArrayList<Int>()
+		var onKeyUp: () -> Unit = {}
 
 		override fun keyDown(keycode: Int): Boolean {
 			keysDown.add(keycode)
@@ -639,6 +689,7 @@ internal class MetaControllerCaptureTest {
 
 		override fun keyUp(keycode: Int): Boolean {
 			keysUp.add(keycode)
+			onKeyUp()
 			return false
 		}
 
