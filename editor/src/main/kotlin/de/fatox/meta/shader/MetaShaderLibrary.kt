@@ -6,7 +6,9 @@ import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
 import com.badlogic.gdx.utils.ObjectMap
 import de.fatox.meta.api.graphics.GLShaderHandle
+import de.fatox.meta.api.graphics.MetaGLShader
 import de.fatox.meta.api.model.GLShaderData
+import de.fatox.meta.api.model.RenderBufferData
 import de.fatox.meta.ide.ProjectManager
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.reactive.ReactiveValue
@@ -90,6 +92,25 @@ class MetaShaderLibrary {
 	}
 
 	fun getShaderHandle(metaShaderPath: String): GLShaderHandle? = loadedShaders[metaShaderPath.replace('\\', '/')]
+
+	internal fun createPassShader(path: String, inputType: RenderBufferData.IN): MetaGLShader {
+		val handle = getShaderHandle(path) ?: getFirstShader()
+		val shader = when (inputType) {
+			RenderBufferData.IN.GEOMETRY -> MetaGeoShader(handle)
+			RenderBufferData.IN.FULLSCREEN -> MetaFullscreenShader(handle)
+		}
+		try {
+			shader.init()
+		} catch (failure: Throwable) {
+			try {
+				shader.dispose()
+			} catch (cleanupFailure: Throwable) {
+				if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+			}
+			throw failure
+		}
+		return shader
+	}
 
 	fun loadProjectShaders() {
 		if (projectManager.hasCurrentProject) {

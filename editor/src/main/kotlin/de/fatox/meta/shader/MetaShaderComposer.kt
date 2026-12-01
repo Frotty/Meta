@@ -100,7 +100,7 @@ class MetaShaderComposer {
 	}
 
 	fun addRenderBuffer(data: RenderBufferData): RenderBufferHandle {
-		val bufferHandle = RenderBufferHandle(data, MetaGeoShader(shaderLibrary.getFirstShader()))
+		val bufferHandle = RenderBufferHandle(data, shaderLibrary.createPassShader(data.metaShaderPath, data.inType))
 		currentComposition?.let {
 			it.addBufferHandle(bufferHandle)
 			saveComposition(it)

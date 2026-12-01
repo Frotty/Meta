@@ -9,13 +9,18 @@ import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.ui.Window
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
+import com.badlogic.gdx.utils.GdxRuntimeException
 import com.badlogic.gdx.utils.Json
 import de.fatox.meta.api.graphics.Renderer
+import de.fatox.meta.api.model.GLShaderData
 import de.fatox.meta.api.model.MetaProjectData
 import de.fatox.meta.api.model.MetaSceneData
+import de.fatox.meta.api.model.MetaShaderCompData
+import de.fatox.meta.api.model.RenderBufferData
 import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.assets.MetaData
 import de.fatox.meta.injection.MetaInject
+import de.fatox.meta.shader.MetaFullscreenShader
 import de.fatox.meta.shader.MetaShaderComposer
 import de.fatox.meta.shader.MetaShaderLibrary
 import de.fatox.meta.test.MetaHeadlessUi
@@ -31,7 +36,9 @@ import java.nio.file.Path
 import kotlin.reflect.KClass
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -98,6 +105,56 @@ class MetaProjectManagerTest {
 			wizard.remove()
 			fileButton.click()
 			assertEquals(listOf(file), opened)
+		}
+	}
+
+	@Test
+	fun `adding and removing passes saves the composition immediately`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("Project"))
+			manager.loadProject(manager.currentProjectRoot)
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			composer.newShaderComposition("default")
+			val composition = checkNotNull(composer.currentComposition)
+			val geometry = composer.addRenderBuffer(RenderBufferData())
+			val beforeRemoval = composer.changes.value
+			composer.removeBufferHandle(geometry)
+
+			assertEquals(beforeRemoval + 1, composer.changes.value)
+			assertEquals(0, composition.bufferHandles.size)
+			assertEquals(0, Json().fromJson(MetaShaderCompData::class.java, composition.compositionHandle).renderBuffers.size)
+
+			val fullscreen = composer.addRenderBuffer(RenderBufferData().apply { inType = RenderBufferData.IN.FULLSCREEN })
+			assertInstanceOf(MetaFullscreenShader::class.java, fullscreen.metaShader)
+			composer.removeBufferHandle(fullscreen)
+		}
+	}
+
+	@Test
+	fun `a failed shader replacement keeps the working pass and its saved path`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			manager.loadProject(project)
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			composer.newShaderComposition("default")
+			val library = MetaInject.inject<MetaShaderLibrary>()
+			val pass = composer.addRenderBuffer(RenderBufferData(library.defaultShaderPath))
+			val workingShader = pass.metaShader
+			project.child("test.vert").writeString("void main() {}", false)
+			val fragment = project.child("test.frag").apply { writeString("void main() {}", false) }
+			val replacement = checkNotNull(library.newShader(GLShaderData("replacement", "test.vert", "test.frag")))
+			check(fragment.delete())
+
+			try {
+				assertThrows(GdxRuntimeException::class.java) { composer.changeShader(pass, replacement) }
+				assertSame(workingShader, pass.metaShader)
+				assertEquals(library.defaultShaderPath, pass.data.metaShaderPath)
+			} finally {
+				composer.removeBufferHandle(pass)
+			}
 		}
 	}
 
