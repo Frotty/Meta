@@ -247,7 +247,10 @@ fun effect(name: String? = null, run: () -> Unit): Disposable {
 	return node
 }
 
-/** Registers a callback to run before the current [effect] re-runs and when it is disposed. No-op outside an effect. */
+/**
+ * Registers an untracked callback to run before the current [effect] re-runs and when it is disposed.
+ * Runs immediately if that effect already disposed itself during this invocation. No-op outside an effect.
+ */
 fun onCleanup(block: () -> Unit) {
 	(currentObserver as? EffectNode)?.addCleanup(block)
 }
@@ -717,7 +720,7 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 	}
 
 	fun addCleanup(block: () -> Unit) {
-		cleanups.add(block)
+		if (disposed) untracked(block) else cleanups.add(block)
 	}
 
 	override fun onStale(wasClean: Boolean) {
@@ -769,7 +772,7 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 		var failure: Throwable? = null
 		while (cleanups.isNotEmpty()) {
 			try {
-				cleanups.removeFirst().invoke()
+				untracked(cleanups.removeFirst())
 			} catch (error: Throwable) {
 				failure = collectFailure(failure, error)
 			}

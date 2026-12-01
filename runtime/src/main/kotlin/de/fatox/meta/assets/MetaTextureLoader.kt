@@ -228,6 +228,13 @@ internal class StagedTextureUploads {
 	val isEmpty: Boolean get() = uploads.size == 0
 	val size: Int get() = uploads.size
 
+	fun isPending(texture: Texture): Boolean {
+		for (index in 0 until uploads.size) {
+			if (uploads[index].texture === texture) return true
+		}
+		return false
+	}
+
 	fun add(texture: Texture, levels: Array<Pixmap?>) {
 		uploads.add(StagedTextureUpload(texture, levels))
 	}
@@ -250,7 +257,7 @@ internal class StagedTextureUploads {
 }
 
 private class StagedTextureUpload(
-	private val texture: Texture,
+	val texture: Texture,
 	private val levels: Array<Pixmap?>,
 ) {
 	private var level = 0

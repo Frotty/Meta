@@ -1,6 +1,7 @@
 package de.fatox.meta.input
 
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
@@ -10,6 +11,9 @@ import de.fatox.meta.test.toastStage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class MetaInputTest {
 	private lateinit var input: MetaInput
@@ -39,6 +43,97 @@ class MetaInputTest {
 			assertEquals(listOf(true), releases)
 		} finally {
 			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `screen changes and listener removal cancel pending key repeats`() {
+		val events = ArrayList<String>()
+		val screen = listener("screen", events)
+		val global = listener("global", events)
+		input.addScreenKeyListener(Input.Keys.A, 60_000L, screen)
+		input.addGlobalKeyListener(Input.Keys.B, 60_000L, global)
+		input.keyDown(Input.Keys.A)
+		input.keyDown(Input.Keys.B)
+		val screenTimer = assertNotNull(screen.task)
+		val globalTimer = assertNotNull(global.task)
+		try {
+			input.changeScreen()
+			input.removeGlobalKeyListener(Input.Keys.B, global)
+			assertFalse(screenTimer.isScheduled)
+			assertFalse(globalTimer.isScheduled)
+			screenTimer.run() // The timer may already have copied a pending invocation to the render thread.
+			globalTimer.run()
+			assertEquals(emptyList(), events)
+		} finally {
+			screenTimer.cancel()
+			globalTimer.cancel()
+		}
+	}
+
+	@Test
+	fun `screen changes during key down do not start old screen repeats`() {
+		val events = ArrayList<String>()
+		val switchScreen = object : KeyListener() {
+			override fun onDown() = input.changeScreen()
+			override fun onEvent() = Unit
+		}
+		val oldScreen = listener("old", events)
+		input.addScreenKeyListener(Input.Keys.A, 0L, switchScreen)
+		input.addScreenKeyListener(Input.Keys.A, 60_000L, oldScreen)
+
+		try {
+			input.keyDown(Input.Keys.A)
+			assertNull(oldScreen.task)
+		} finally {
+			oldScreen.cancelRepeat()
+		}
+	}
+
+	@Test
+	fun `a screen switch during key release skips remaining old screen actions`() {
+		val events = ArrayList<String>()
+		input.addScreenKeyListener(Input.Keys.A, 0L, listener("switch", events) { input.changeScreen() })
+		input.addScreenKeyListener(Input.Keys.A, 0L, listener("old", events))
+		input.addGlobalKeyListener(Input.Keys.A, 0L, listener("global", events))
+		input.keyDown(Input.Keys.A)
+		input.keyUp(Input.Keys.A)
+		assertEquals(listOf("switch", "global"), events)
+	}
+
+	@Test
+	fun `key down cannot leave a repeat scheduled after self removal`() {
+		val selfRemoving = object : KeyListener() {
+			override fun onDown() {
+				input.removeGlobalKeyListener(Input.Keys.A, this)
+				super.onDown()
+			}
+			override fun onEvent() = Unit
+		}
+		input.addGlobalKeyListener(Input.Keys.A, 60_000L, selfRemoving)
+		try {
+			input.keyDown(Input.Keys.A)
+			assertNull(selfRemoving.task)
+		} finally {
+			selfRemoving.cancelRepeat()
+		}
+	}
+
+	@Test
+	fun `a key released inside an exclusive grab stops repeating`() {
+		val events = ArrayList<String>()
+		val listener = listener("repeat", events)
+		input.addScreenKeyListener(Input.Keys.A, 60_000L, listener)
+		input.keyDown(Input.Keys.A)
+		val pending = assertNotNull(listener.task)
+		try {
+			input.pushExclusiveProcessor(InputAdapter())
+			input.keyUp(Input.Keys.A)
+			assertFalse(pending.isScheduled)
+			listener.resetDelay()
+			assertFalse(pending.isScheduled)
+		} finally {
+			pending.cancel()
 		}
 	}
 

@@ -10,30 +10,38 @@ abstract class KeyListener {
 	abstract fun onEvent()
 
 	open fun onDown() {
-		if (requiredLengthMillis > 0) {
-			// A second onDown without an intervening onUp (e.g. key-repeat, or a missed keyUp while an exclusive
-			// grab was active) must not orphan the previous self-rescheduling task - it would fire forever.
-			task?.cancel()
-			task = object : Task() {
-				override fun run() {
-					// Reschedule THIS task, not the field: the field may already point at a newer task.
-					Timer.schedule(this, requiredLengthMillis / 1000f)
-					onEvent()
-				}
-			}
-			Timer.schedule(task, requiredLengthMillis / 1000f)
-		}
+		if (requiredLengthMillis > 0) scheduleRepeat()
 	}
 
 	open fun onUp() {
-		task?.cancel()
+		cancelRepeat()
 		if (requiredLengthMillis <= 0) {
 			onEvent()
 		}
 	}
 
 	fun resetDelay() {
-		task!!.cancel()
-		Timer.schedule(task, requiredLengthMillis / 1000f)
+		if (task != null) scheduleRepeat()
+	}
+
+	private fun scheduleRepeat() {
+		cancelRepeat()
+		if (requiredLengthMillis <= 0) return
+		val next = object : Task() {
+			override fun run() {
+				// A cancelled callback may already be in the timer's render-thread batch.
+				if (task !== this) return
+				Timer.schedule(this, requiredLengthMillis / 1000f)
+				onEvent()
+			}
+		}
+		task = next
+		Timer.schedule(next, requiredLengthMillis / 1000f)
+	}
+
+	internal fun cancelRepeat() {
+		val pending = task
+		task = null
+		pending?.cancel()
 	}
 }

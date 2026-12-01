@@ -326,6 +326,31 @@ internal class MetaInputComponentsTest {
 	}
 
 	@Test
+	fun `a detached nested button no longer stops touches in its new parent`() {
+		val skin = MetaSkin.skin()
+		skin.add(MetaSkin.BUTTON_SECONDARY, Button.ButtonStyle())
+		skin.add("meta.button.focus", BaseDrawable(), Drawable::class.java)
+		skin.add("meta.button.focusOver", BaseDrawable(), Drawable::class.java)
+		val formerParent = MetaButtonContainer()
+		val button = Button(Button.ButtonStyle())
+		formerParent.add(button)
+		val newParent = Group().apply { addActor(button) }
+		val stage = Stage(TestViewport(), noopBatch())
+		stage.addActor(newParent)
+		try {
+			val event = InputEvent().apply {
+				type = InputEvent.Type.touchDown
+				this.button = 0
+				this.stage = stage
+			}
+			button.fire(event)
+			assertFalse(event.isStopped)
+		} finally {
+			stage.dispose()
+		}
+	}
+
+	@Test
 	fun `button container installs nested button isolation only once`() {
 		val skin = MetaSkin.skin()
 		skin.add(MetaSkin.BUTTON_SECONDARY, Button.ButtonStyle())

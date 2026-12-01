@@ -4,6 +4,7 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.scenes.scene2d.EventListener
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
+import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.writeBytesAtomic
 import de.fatox.meta.api.model.MetaProjectData
 import de.fatox.meta.api.ui.UIManager
@@ -16,6 +17,8 @@ import de.fatox.meta.ui.MetaEditorUI
 import de.fatox.meta.ui.tabs.ProjectHomeTab
 import java.nio.file.Paths
 import kotlin.reflect.KClass
+
+private val log = MetaLoggerFactory.logger {}
 
 class MetaProjectManager : ProjectManager {
 	private val json: Json by lazyInject()
@@ -32,14 +35,9 @@ class MetaProjectManager : ProjectManager {
 	private val onLoadListeners = Array<EventListener>()
 
 	override fun loadProject(projectFile: FileHandle): MetaProjectData? {
-		val projectFileName = MetaProjectData.PROJECT_FILE_NAME
-		val realFile = if (projectFile.isDirectory || !projectFile.name().endsWith(projectFileName)) {
-			projectFile.child(projectFileName)
-		} else projectFile
-
+		val realFile = resolveProjectFile(projectFile)
 		val metaProjectData = try {
-			json.fromJson(MetaProjectData::class.java, realFile.readString())
-				?.takeIf { it.isValid } ?: error("Invalid project metadata")
+			readProjectMetadata(realFile)
 		} catch (e: Exception) {
 			uiManager.showToast("Failed to load project: ${e.message}")
 			return null
@@ -49,10 +47,14 @@ class MetaProjectManager : ProjectManager {
 		editorUI.closeProjectTabs()
 		currentProjectRoot = projectRoot
 		currentProject = metaProjectData
-		val lastProjects = if (metaData.has(lastProjectsKey)) metaData[lastProjectsKey] else Array()
-		if (!lastProjects.contains(realFile.path(), false)) {
-			lastProjects.add(realFile.path())
-			metaData.save(lastProjectsKey, lastProjects)
+		try {
+			val lastProjects = if (metaData.has(lastProjectsKey)) metaData[lastProjectsKey] else Array()
+			if (!lastProjects.contains(realFile.path(), false)) {
+				val updated = Array(lastProjects).apply { add(realFile.path()) }
+				metaData.save(lastProjectsKey, updated)
+			}
+		} catch (failure: Exception) {
+			log.warn("Could not update the recent projects list for ${realFile.path()}", failure)
 		}
 		for (index in 0 until onLoadListeners.size) {
 			onLoadListeners[index].handle(null)
@@ -78,10 +80,20 @@ class MetaProjectManager : ProjectManager {
 	}
 
 	override fun verifyProjectFile(file: FileHandle): Boolean = try {
-		json.fromJson(MetaProjectData::class.java, file.readString()).isValid
+		readProjectMetadata(resolveProjectFile(file))
+		true
 	} catch (_: Exception) {
 		false
 	}
+
+	private fun resolveProjectFile(file: FileHandle): FileHandle {
+		val name = MetaProjectData.PROJECT_FILE_NAME
+		return if (!file.isDirectory && file.name().endsWith(name)) file else file.child(name)
+	}
+
+	private fun readProjectMetadata(file: FileHandle): MetaProjectData =
+		json.fromJson(MetaProjectData::class.java, file.readString())
+			?.takeIf { it.isValid } ?: error("Invalid project metadata")
 
 	private fun writeProject(root: FileHandle, data: MetaProjectData) {
 		createFolders(root)

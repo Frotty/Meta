@@ -72,4 +72,21 @@ tasks.named('startScripts') {
 	// The editor JAR already includes its runtime dependencies. Repeating the install path for every
 	// dependency can exceed cmd.exe's command-line limit before Java starts.
 	classpath = files(tasks.named('jar'))
+
+	doLast { task ->
+		// The distribution can be built on a different OS. Use Gradle's Darwin detection at launch time.
+		def script = task.unixScript
+		def contents = script.getText('UTF-8')
+		def launch = 'exec "$JAVACMD" "$@"'
+		def launchIndex = contents.lastIndexOf('\n' + launch)
+		if (launchIndex < 0) {
+			throw new GradleException('Could not locate the JVM invocation in the generated editor launcher.')
+		}
+		def macOptions = '''
+if "$darwin"; then
+    set -- -XstartOnFirstThread "$@"
+fi
+'''
+		script.setText(contents.substring(0, launchIndex) + macOptions + contents.substring(launchIndex), 'UTF-8')
+	}
 }

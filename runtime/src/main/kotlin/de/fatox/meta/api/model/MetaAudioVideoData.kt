@@ -50,7 +50,7 @@ object MetaAudioVideoState {
 		val initial = value.copy()
 		// Legacy saves predate the explicit flag. A save already in decorated windowed mode necessarily has usable
 		// windowed history; fullscreen/borderless legacy saves use the new centered first-use fallback.
-		if (!initial.windowedBoundsInitialized && !initial.usesBorderlessPresentation()) {
+		if (!initial.windowedBoundsInitialized && !initial.fullscreen && !initial.usesBorderlessPresentation()) {
 			initial.windowedBoundsInitialized = true
 		}
 		state.value = initial
@@ -72,32 +72,42 @@ object MetaAudioVideoState {
 
 /** True while programmatic fullscreen/windowed callbacks must not be persisted as user-moved window bounds. */
 object MetaDisplayTransition {
+	private var generation = 0L
 	@Volatile
 	var inProgress: Boolean = false
 		private set
 
-	internal fun begin() {
+	internal fun begin(): Long {
+		val transition = ++generation
 		inProgress = true
 		System.setProperty("meta.displayTransition.inProgress", "true")
+		return transition
 	}
 
-	internal fun finishAfterCallbacks(expectedBounds: IntArray? = null) {
+	internal fun finishAfterCallbacks(expectedBounds: IntArray? = null, transition: Long = generation) {
 		// LWJGL mode changes produce resize callbacks after the setter returns. Keep the guard through two render queues.
 		Gdx.app.postRunnable {
-			Gdx.app.postRunnable {
-				val expected = expectedBounds
-				if (!Gdx.graphics.isFullscreen && expected != null && !matchesExpectedBounds(expected)) {
-					log.warn(
-						"Display transition geometry drifted to {}x{} at {},{}; reapplying {}x{} at {},{}",
-						Gdx.graphics.width, Gdx.graphics.height, windowHandler.x, windowHandler.y,
-						expected[2], expected[3], expected[0], expected[1],
-					)
-					Gdx.graphics.setWindowedMode(expected[2], expected[3])
-					windowHandler.modify(expected[0], expected[1])
-					// Let the repair's callbacks drain too; the transition guard remains active throughout.
-					Gdx.app.postRunnable { finish(expected) }
-				} else {
-					finish(expected)
+			Gdx.app.postRunnable settle@{
+				if (transition != generation) return@settle
+				try {
+					val expected = expectedBounds
+					if (!Gdx.graphics.isFullscreen && expected != null && !matchesExpectedBounds(expected)) {
+						log.warn(
+							"Display transition geometry drifted to {}x{} at {},{}; reapplying {}x{} at {},{}",
+							Gdx.graphics.width, Gdx.graphics.height, windowHandler.x, windowHandler.y,
+							expected[2], expected[3], expected[0], expected[1],
+						)
+						Gdx.graphics.setWindowedMode(expected[2], expected[3])
+						if (transition != generation) return@settle
+						windowHandler.modify(expected[0], expected[1])
+						// Let the repair's callbacks drain too; the transition guard remains active throughout.
+						Gdx.app.postRunnable { finish(transition, expected) }
+					} else {
+						finish(transition, expected)
+					}
+				} catch (failure: Throwable) {
+					cancel(transition)
+					throw failure
 				}
 			}
 		}
@@ -109,9 +119,16 @@ object MetaDisplayTransition {
 			windowHandler.x == expected[0] &&
 			windowHandler.y == expected[1]
 
-	private fun finish(expected: IntArray?) {
+	internal fun cancel(transition: Long) {
+		if (transition != generation) return
+		generation++
 		inProgress = false
 		System.setProperty("meta.displayTransition.inProgress", "false")
+	}
+
+	private fun finish(transition: Long, expected: IntArray?) {
+		if (transition != generation) return
+		cancel(transition)
 		log.info(
 			"Display transition settled: fullscreen={}, actual={}x{} at {},{}, expected={}",
 			Gdx.graphics.isFullscreen,
@@ -302,7 +319,16 @@ data class MetaAudioVideoData(
 
 	fun apply() {
 		if (!runWithUI) return
-		MetaDisplayTransition.begin()
+		val transition = MetaDisplayTransition.begin()
+		try {
+			MetaDisplayTransition.finishAfterCallbacks(applyDisplayMode(), transition)
+		} catch (failure: Throwable) {
+			MetaDisplayTransition.cancel(transition)
+			throw failure
+		}
+	}
+
+	private fun applyDisplayMode(): IntArray? {
 		log.info(
 			"Applying display state: fullscreen={}, borderless={}, saved={}x{} at {},{}, requestedMode={}x{}@{} monitor={}",
 			fullscreen, borderless, width, height, x, y,
@@ -345,7 +371,7 @@ data class MetaAudioVideoData(
 		// Applied regardless of vsync so the cap takes effect immediately if vsync is toggled off.
 		Gdx.graphics.setForegroundFPS(if (maxFps > 0) maxFps else 0)
 		windowHandler.focus()
-		MetaDisplayTransition.finishAfterCallbacks(expectedBounds)
+		return expectedBounds
 	}
 
 	private fun safeWindowedBounds(): IntArray {

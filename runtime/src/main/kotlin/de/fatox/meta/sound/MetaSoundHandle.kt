@@ -1,5 +1,6 @@
 package de.fatox.meta.sound
 
+import com.badlogic.gdx.audio.Sound
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.MathUtils
@@ -18,6 +19,12 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 
 	// Internal state
 	private var handleId: Long = -1L
+	private var playbackSound: Sound? = null
+	private var playbackStartedAt = 0L
+	internal val loops = definition.isLooping
+	private val durationMs = definition.durationMs
+	internal val playbackElapsed: Boolean
+		get() = !loops && playbackStartedAt != 0L && TimeUtils.timeSinceMillis(playbackStartedAt) >= durationMs
 
 	// Current volume/pan (will update gradually).
 	private var currentVolume = 0f
@@ -65,8 +72,9 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	 */
 	fun stopImmediately() {
 		if (handleId != -1L) {
-			definition.sound.stop(handleId)
+			playbackSound?.stop(handleId)
 			handleId = -1
+			playbackSound = null
 		}
 	}
 
@@ -127,11 +135,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			currentPan = currentPan.dlerp(targetPan, 0.5f, delta)
 
 			// If the sound is non-looping, check if it should be done by time.
-			if (!definition.isLooping &&
-				TimeUtils.timeSinceMillis(startTime) >= definition.durationMs
-			) {
-				beginFadeOut() // or setDone() if you prefer an immediate stop
-			}
+			if (playbackElapsed) beginFadeOut()
 		} else {
 			// We're fading out
 			currentVolume = currentVolume.dlerp(0f, 0.5f, delta)
@@ -145,7 +149,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 		}
 
 		// Update the pan and volume to the actual sound instance.
-		definition.sound.setPan(handleId, currentPan, currentVolume)
+		playbackSound?.setPan(handleId, currentPan, currentVolume)
 	}
 
 	/**
@@ -159,12 +163,15 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	/**
 	 * Sets the LibGDX sound handle ID.
 	 */
-	fun setHandleId(handleId: Long, initialVolume: Float, initialPan: Float) {
+	fun setHandleId(handleId: Long, initialVolume: Float, initialPan: Float) =
+		setPlayback(definition.sound, handleId, initialVolume, initialPan)
+
+	internal fun setPlayback(sound: Sound, handleId: Long, initialVolume: Float, initialPan: Float) {
 		if (isDone) {
 			// Handle was stopped before its deferred start delivered an id; kill the instance
 			// immediately instead of adopting it, so no untracked playback survives a stop.
 			if (handleId != -1L) {
-				definition.sound.stop(handleId)
+				sound.stop(handleId)
 			}
 			return
 		}
@@ -176,6 +183,8 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			setDone()
 			return
 		}
+		playbackSound = sound
+		playbackStartedAt = TimeUtils.millis()
 		this.handleId = handleId
 		// Preserve the volume used to start playback. Resetting to base volume here made distant sounds surge toward
 		// full loudness on their first dynamic update.

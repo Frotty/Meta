@@ -69,10 +69,12 @@ class MRTFrameBuffer(
 	 * @param width  the width of the viewport in pixels
 	 * @param height the height of the viewport in pixels
 	 */
-	fun end(x: Int = 0, y: Int = 0, width: Int = Gdx.graphics.width, height: Int = Gdx.graphics.height) {
-		unbind()
-		Gdx.gl20.glViewport(x, y, width, height)
-	}
+	fun end(
+		x: Int = 0,
+		y: Int = 0,
+		width: Int = Gdx.graphics.backBufferWidth,
+		height: Int = Gdx.graphics.backBufferHeight,
+	) = frameBuffer.end(x, y, width, height)
 
 	override fun getFBO(): Int = frameBuffer.framebufferHandle
 

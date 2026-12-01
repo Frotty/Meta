@@ -24,6 +24,7 @@ import com.badlogic.gdx.utils.TimeUtils
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.debug
+import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.extensions.trace
 import de.fatox.meta.api.extensions.warn
 import de.fatox.meta.assets.xpk.XpkFormat
@@ -31,6 +32,7 @@ import de.fatox.meta.assets.xpk.XpkProfile
 
 import de.fatox.meta.assets.xpk.XpkV2Archive
 import de.fatox.meta.injection.MetaInject
+import java.nio.file.Path
 
 private val log = MetaLoggerFactory.logger {}
 private val defaultTexParam: TextureParameter = TextureParameter().apply {
@@ -71,6 +73,7 @@ class MetaAssetProvider : AssetProvider {
 	private val fileOrigins = ObjectMap<String, String>()
 	private val openArchives = Array<XpkArchive>()
 	private val v2Archives = Array<XpkV2Archive>()
+	private val registeredPackPaths = HashSet<Path>()
 
 	/**
 	 * The game supplies the parameters an XPK v2 archive is built and read with; Meta binds none.
@@ -91,9 +94,15 @@ class MetaAssetProvider : AssetProvider {
 	override val progress: Float get() = assetManager.progress
 
 	override fun <T : Any> isLoaded(name: String, type: Class<T>): Boolean {
-		if (assetManager.isLoaded(name, type)) return true
+		if (isAssetReady(name, type)) return true
 		val resolved = resolveAsset(name) ?: return false
-		return assetManager.isLoaded(resolved.path(), type)
+		return isAssetReady(resolved.path(), type)
+	}
+
+	private fun isAssetReady(name: String, type: Class<*>): Boolean {
+		if (!assetManager.isLoaded(name, type)) return false
+		return type != Texture::class.java || stagedTextureUploads.isEmpty ||
+			!stagedTextureUploads.isPending(assetManager[name, Texture::class.java])
 	}
 
 	override fun loadPackedAssetsFromFolder(folder: FileHandle): Boolean {
@@ -102,12 +111,15 @@ class MetaAssetProvider : AssetProvider {
 			for (childIndex in children.indices) {
 				val itrHandle = children[childIndex]
 				if (!itrHandle.extension().equals(XPKLoader.EXTENSION, ignoreCase = true)) continue
+				val packPath = itrHandle.file().toPath().toAbsolutePath().normalize()
+				if (packPath in registeredPackPaths) continue
 
 				val v2 = xpkProfile?.let { XpkV2Archive.openOrNull(it, itrHandle) }
 				if (v2 != null) {
 					// A v2 archive stores keyed name hashes, not paths, so there is nothing to enumerate into
 					// fileCache. It answers lookups instead - see resolvePacked.
 					v2Archives.add(v2)
+					registeredPackPaths.add(packPath)
 					log.debug { "Registered ${v2.entryCount} packed assets from <${itrHandle.name()}>" }
 					continue
 				}
@@ -116,26 +128,36 @@ class MetaAssetProvider : AssetProvider {
 				// outside one - a lazily constructed sound, say - cleans up after itself, because nothing pumps
 				// update() once the splash has finished.
 				val archive = XPKLoader.open(itrHandle, retainAfterRead = ::isLoadPhaseActive)
-				openArchives.add(archive)
-				val list = archive.entries
-				for (index in 0 until list.size) {
-					val file = list[index]
-					// path(), not name(): name() is the last path element, and packed assets must be keyed by
-					// the same archive-relative path that loadRawAssetsFromFolder uses for loose files.
-					cacheFile(file.path(), file, itrHandle.path())
+				try {
+					indexArchive(archive, itrHandle.path())
+				} catch (failure: RuntimeException) {
+					archive.dispose()
+					throw failure
 				}
-				log.debug { "Indexed ${list.size} assets from <${itrHandle.name()}>" }
+				openArchives.add(archive)
+				registeredPackPaths.add(packPath)
+				log.debug { "Indexed ${archive.entries.size} assets from <${itrHandle.name()}>" }
 			}
 			return true
 		}
 		return false
 	}
 
+	private fun indexArchive(archive: XpkArchive, origin: String) {
+		val files = ObjectMap<String, FileHandle>(archive.entries.size)
+		for (index in 0 until archive.entries.size) {
+			val file = archive.entries[index]
+			// Use the full archive-relative path, as with loose assets.
+			stageFile(file.path(), file, origin, files)
+		}
+		publishFiles(files, origin)
+	}
+
 	/**
 	 * The one place a name is turned into a handle, across every source the provider knows.
 	 *
 	 * Written as one function rather than an `?:` at each call site on purpose. A short-circuit would let a loose
-	 * file or a v1 entry quietly shadow a v2 one, which is the same overlap `cacheFile` already refuses between
+	 * file or a v1 entry quietly shadow a v2 one, which is the same overlap registration refuses between
 	 * loose files and v1 archives - and being silent about it in one case and loud in the other is how a stale pack
 	 * ends up serving different bytes depending on which lookup path reached it.
 	 */
@@ -171,7 +193,7 @@ class MetaAssetProvider : AssetProvider {
 			val candidate = v2Archives[index].findByNameHash(nameHash, canonical) ?: continue
 			// Every archive is searched, not just up to the first hit. Returning the first would make registration
 			// order decide which bytes an asset resolves to, and a stale or split pack would then serve silently
-			// wrong content. Loose files and v1 entries already fail loudly on a collision, via cacheFile.
+			// wrong content. Loose files and v1 entries already fail loudly on a collision during registration.
 			if (found != null) {
 				throw GdxRuntimeException("Asset '$fileName' is present in more than one packed archive")
 			}
@@ -184,6 +206,7 @@ class MetaAssetProvider : AssetProvider {
 		if (!folder.isDirectory) return false
 		val rootPath = folder.path()
 		val rootPrefix = "$rootPath/"
+		val files = ObjectMap<String, FileHandle>()
 		fun loadFolderRecursively(currentFolder: FileHandle) {
 			val children = currentFolder.list()
 			for (childIndex in children.indices) {
@@ -192,11 +215,12 @@ class MetaAssetProvider : AssetProvider {
 					loadFolderRecursively(child)
 				} else {
 					// Store one portable lookup key; keep the actual source path on the handle.
-					cacheFile(child.path().removePrefix(rootPrefix), child, rootPath)
+					stageFile(child.path().removePrefix(rootPrefix), child, rootPath, files)
 				}
 			}
 		}
 		loadFolderRecursively(folder)
+		publishFiles(files, rootPath)
 		return true
 	}
 
@@ -212,7 +236,7 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	private fun <T: Any> queueIntern(descriptor: AssetDescriptor<T>) {
-		if (assetManager.contains(descriptor.fileName)) return
+		if (assetManager.contains(descriptor.fileName, descriptor.type)) return
 		when {
 			descriptor.type == Model::class.java ->
 				assetManager.load(descriptor.fileName, Model::class.java, defaultModelParam)
@@ -234,7 +258,7 @@ class MetaAssetProvider : AssetProvider {
 			if (finalizationCursor >= pendingFinalization.size) finalizationCursor = 0
 			val descriptor = pendingFinalization[finalizationCursor]
 			checks++
-			if (!assetManager.isLoaded(descriptor.fileName)) {
+			if (!isAssetReady(descriptor.fileName, descriptor.type)) {
 				finalizationCursor++
 				continue
 			}
@@ -243,23 +267,15 @@ class MetaAssetProvider : AssetProvider {
 		}
 	}
 
-	private fun finalizeLoadedAsset(fileName: String) {
-		for (index in 0 until pendingFinalization.size) {
-			val descriptor = pendingFinalization[index]
-			if (descriptor.fileName != fileName) continue
-			finalizeLoadedAsset(descriptor)
-			pendingFinalization.removeIndex(index)
-			if (finalizationCursor > index) finalizationCursor--
-			return
-		}
-	}
-
 	private fun finalizeLoadedAsset(descriptor: AssetDescriptor<*>) {
 		if (descriptor.type == Model::class.java) {
 			val model = assetManager.get(descriptor.fileName, Model::class.java)
-			val attribute = model.materials.first()[TextureAttribute.Diffuse] as TextureAttribute
-			attribute.textureDescription.texture.bind()
-			applyAnisotropy()
+			for (index in 0 until model.materials.size) {
+				val texture = model.materials[index].get(TextureAttribute::class.java, TextureAttribute.Diffuse)
+					?.textureDescription?.texture ?: continue
+				texture.bind()
+				applyAnisotropy()
+			}
 		}
 		if (descriptor.type == Texture::class.java) {
 			val texture = assetManager.get(descriptor.fileName, Texture::class.java)
@@ -267,8 +283,12 @@ class MetaAssetProvider : AssetProvider {
 			applyAnisotropy()
 		}
 		if (descriptor.type == TextureAtlas::class.java) {
-			atlasCache.add(assetManager.get(descriptor.fileName, TextureAtlas::class.java))
+			registerAtlas(assetManager.get(descriptor.fileName, TextureAtlas::class.java))
 		}
+	}
+
+	private fun registerAtlas(atlas: TextureAtlas) {
+		if (!atlasCache.contains(atlas, true)) atlasCache.add(atlas)
 	}
 
 	override fun update(millis: Int): Boolean {
@@ -293,7 +313,7 @@ class MetaAssetProvider : AssetProvider {
 				stagedTextureUploads.update(StagedTextureUploadPolicy.bytesForBudget(millis))
 				assetManager.queuedAssets == 0
 			} else {
-				assetManager.update()
+				loadWithRecovery { assetManager.update() }
 			}
 			finalizeLoadedAssets(MAX_FINALIZATIONS_PER_STEP)
 
@@ -342,18 +362,46 @@ class MetaAssetProvider : AssetProvider {
 		}
 	}
 
+	private inline fun <T> loadWithRecovery(action: () -> T): T {
+		try {
+			return action()
+		} catch (failure: RuntimeException) {
+			// libGDX drops a failed root task and its dependency stack before reporting the error.
+			for (index in pendingFinalization.size - 1 downTo 0) {
+				val descriptor = pendingFinalization[index]
+				if (!assetManager.contains(descriptor.fileName, descriptor.type)) pendingFinalization.removeIndex(index)
+			}
+			finalizationCursor = 0
+			throw failure
+		}
+	}
+
+	private fun <T : Any> readLoadedAsset(name: String, type: Class<T>): T {
+		val asset = assetManager[name, type]
+		if (asset is Texture && stagedTextureUploads.isPending(asset)) finishReadyAssets()
+		if (asset is TextureAtlas) registerAtlas(asset)
+		return asset
+	}
+
+	private fun finishReadyAssets() {
+		stagedTextureUploads.finish()
+		// A synchronous load can also complete assets queued ahead of the requested one.
+		finalizeLoadedAssets(pendingFinalization.size)
+		if (!isLoadPhaseActive()) releaseArchiveCaches()
+	}
+
 	override fun <T : Any> getResource(fileName: String, type: Class<T>, index: Int): T {
 		val cachedFile = resolveAsset(fileName)
 		return when {
 			type == FileHandle::class.java -> {
 				type.cast(cachedFile ?: Gdx.files.internal(fileName))
 			}
-			assetManager.isLoaded(fileName, type) -> assetManager[fileName, type]
-			cachedFile != null && assetManager.isLoaded(cachedFile.path(), type) -> assetManager[cachedFile.path(), type]
+			assetManager.isLoaded(fileName, type) -> readLoadedAsset(fileName, type)
+			cachedFile != null && assetManager.isLoaded(cachedFile.path(), type) -> readLoadedAsset(cachedFile.path(), type)
 			type == TextureRegion::class.java -> {
 				var region: TextureRegion? = null
 				for (atlasIndex in 0 until atlasCache.size) {
-					region = if (index <= 0) {
+					region = if (index < 0) {
 						atlasCache[atlasIndex].findRegion(fileName)
 					} else {
 						atlasCache[atlasIndex].findRegion(fileName, index)
@@ -365,9 +413,8 @@ class MetaAssetProvider : AssetProvider {
 			else -> {
 				load(fileName, type)
 				val resolvedName = cachedFile?.path() ?: fileName
-				assetManager.finishLoadingAsset<Any>(resolvedName)
-				stagedTextureUploads.finish()
-				finalizeLoadedAsset(resolvedName)
+				loadWithRecovery { assetManager.finishLoadingAsset<Any>(resolvedName) }
+				finishReadyAssets()
 				getResource(fileName, type)
 			}
 		} ?: throw GdxRuntimeException("Resource not found: $fileName")
@@ -378,10 +425,8 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	override fun finish() {
-		assetManager.finishLoading()
-		stagedTextureUploads.finish()
-		finalizeLoadedAssets(Int.MAX_VALUE)
-		releaseArchiveCaches()
+		loadWithRecovery { assetManager.finishLoading() }
+		finishReadyAssets()
 	}
 
 	override fun dispose() {
@@ -396,6 +441,7 @@ class MetaAssetProvider : AssetProvider {
 		openArchives.clear()
 		for (index in 0 until v2Archives.size) v2Archives[index].dispose()
 		v2Archives.clear()
+		registeredPackPaths.clear()
 		assetManager.dispose()
 	}
 
@@ -419,18 +465,27 @@ class MetaAssetProvider : AssetProvider {
 		}
 	}
 
-	private fun cacheFile(assetPath: String, file: FileHandle, origin: String) {
+	private fun stageFile(assetPath: String, file: FileHandle, origin: String, files: ObjectMap<String, FileHandle>) {
 		val key = assetPathKey(assetPath)
-		val existing = fileCache[key]
-		val existingOrigin = fileOrigins[key]
+		checkCollision(assetPath, file, origin, fileCache[key], fileOrigins[key])
+		checkCollision(assetPath, file, origin, files.put(key, file), origin)
+	}
+
+	private fun publishFiles(files: ObjectMap<String, FileHandle>, origin: String) {
+		// Publish only after every entry passes validation, so a failed registration can be retried.
+		files.forEachEntryReentrant { key, file ->
+			fileCache.put(key, file)
+			fileOrigins.put(key, origin)
+		}
+	}
+
+	private fun checkCollision(assetPath: String, file: FileHandle, origin: String, existing: FileHandle?, existingOrigin: String?) {
 		if (existing != null && (existing.path() != file.path() || existingOrigin != origin)) {
 			throw GdxRuntimeException(
 				"Case-insensitive asset path collision for '$assetPath': '" +
 					existing.path() + "' from '" + existingOrigin + "' and '" + file.path() + "' from '" + origin + "'",
 			)
 		}
-		fileCache.put(key, file)
-		fileOrigins.put(key, origin)
 	}
 
 	private companion object {

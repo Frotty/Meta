@@ -25,6 +25,41 @@ class MetaMusicPlayerTest {
 	}
 
 	@Test
+	fun `explicit playback cannot start while music is disabled`() {
+		val provider = RecordingAssetProvider()
+		global(clear = true) { singleton<AssetProvider> { provider } }
+		val player = MetaMusicPlayer()
+		try {
+			player.setMusicEnabled(false)
+			player.playMusic("music/menu.mp3", now = true)
+			assertFalse(player.isMusicPlaying)
+			assertEquals(0, provider.resourceRequests)
+		} finally {
+			player.dispose()
+		}
+	}
+
+	@Test
+	fun `playing a track immediately supersedes an earlier queued transition`() {
+		val provider = RecordingAssetProvider()
+		global(clear = true) { singleton<AssetProvider> { provider } }
+		val queued = RecordingMusic().also { provider.tracks["queued.mp3"] = it }
+		val immediate = RecordingMusic().also { provider.tracks["now.mp3"] = it }
+		val player = MetaMusicPlayer()
+		val tick = MetaMusicPlayer::class.java.getDeclaredMethod("updateMusic").apply { isAccessible = true }
+		try {
+			player.playMusic("music/menu.mp3")
+			player.playMusic("queued.mp3")
+			player.playMusic("now.mp3", now = true)
+			tick.invoke(player)
+			assertTrue(immediate.playing)
+			assertEquals(0, queued.playCount)
+		} finally {
+			player.dispose()
+		}
+	}
+
+	@Test
 	fun `adding tracks to a pool does not load them`() {
 		val provider = RecordingAssetProvider()
 		global(clear = true) {
@@ -157,6 +192,7 @@ class MetaMusicPlayerTest {
 		var loaded = false
 		val queuedNames = mutableListOf<String>()
 		val music = RecordingMusic()
+		val tracks = mutableMapOf<String, RecordingMusic>()
 
 		override fun loadPackedAssetsFromFolder(folder: FileHandle) = false
 		override fun loadRawAssetsFromFolder(folder: FileHandle) = false
@@ -170,7 +206,7 @@ class MetaMusicPlayerTest {
 		}
 		override fun <T : Any> getResource(fileName: String, type: Class<T>, index: Int): T {
 			resourceRequests++
-			return type.cast(music)
+			return type.cast(tracks[fileName] ?: music)
 		}
 		override fun getDrawable(name: String): Drawable = error("unused")
 		override fun finish() = Unit

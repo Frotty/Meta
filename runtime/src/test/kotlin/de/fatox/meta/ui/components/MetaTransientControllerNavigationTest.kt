@@ -26,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -205,6 +206,20 @@ class MetaTransientControllerNavigationTest {
 			picker.remove()
 			picker.dispose()
 		}
+	}
+
+	@Test
+	fun `applying a narrower file filter clears a hidden selection`(@TempDir directory: Path) {
+		val root = FileHandle(directory.toFile())
+		val selected = root.child("preview.oxr").apply { writeString("sample", false) }
+		val chooser = MetaFileChooser(MetaFileChooser.OPEN).apply { setDirectory(root) }
+		stage.addActor(chooser)
+		stage.draw()
+		press(Keys.ENTER)
+		assertEquals(selected, chooser.selectedFileValue.value)
+
+		chooser.setFileTypeFilter(MetaFileTypeFilter(false).apply { addRule("Project", "json") })
+		assertNull(chooser.selectedFileValue.value)
 	}
 
 	@Test

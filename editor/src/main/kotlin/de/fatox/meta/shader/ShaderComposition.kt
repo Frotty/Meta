@@ -22,7 +22,18 @@ class ShaderComposition(val compositionHandle: FileHandle, var data: MetaShaderC
 		get() = if (bufferHandles.isEmpty) null else bufferHandles.peek()
 
 	init {
-		loadExisting()
+		try {
+			loadExisting()
+		} catch (failure: Throwable) {
+			for (index in 0 until bufferHandles.size) {
+				try {
+					bufferHandles[index].dispose()
+				} catch (cleanupFailure: Throwable) {
+					if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+				}
+			}
+			throw failure
+		}
 	}
 
 	private fun loadExisting() {

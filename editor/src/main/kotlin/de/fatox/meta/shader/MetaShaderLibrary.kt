@@ -5,6 +5,7 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
 import com.badlogic.gdx.utils.ObjectMap
+import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.graphics.GLShaderHandle
 import de.fatox.meta.api.graphics.MetaGLShader
 import de.fatox.meta.api.model.GLShaderData
@@ -17,6 +18,7 @@ import de.fatox.meta.reactive.intSignal
 private const val META_SHADER_SUFFIX = ".msh"
 private const val INTERNAL_SHADER_PATH = "meta/shaders"
 private const val DEFAULT_SHADER_PATH = "shaders/Default.msh"
+private val log = MetaLoggerFactory.logger {}
 
 class MetaShaderLibrary {
 	private val projectManager: ProjectManager by lazyInject()
@@ -53,7 +55,7 @@ class MetaShaderLibrary {
 	}
 
 	fun loadShader(shaderHandle: FileHandle, projectFile: Boolean): GLShaderHandle? {
-		val shaderData = json.fromJson(GLShaderData::class.java, shaderHandle.readString())
+		val shaderData = json.fromJson(GLShaderData::class.java, shaderHandle.readString()) ?: return null
 		val vertexPath = shaderData.vertexFilePath.replace('\\', '/')
 		val fragmentPath = shaderData.fragmentFilePath.replace('\\', '/')
 		val vertHandle = if (projectFile) projectManager.currentProjectRoot.child(vertexPath) else Gdx.files.internal(vertexPath)
@@ -118,7 +120,12 @@ class MetaShaderLibrary {
 			if (shaderFolder.exists()) {
 				val shaderFiles = shaderFolder.list { pathname -> pathname.name.endsWith(META_SHADER_SUFFIX) }
 				for (index in shaderFiles.indices) {
-					loadShader(shaderFiles[index], true)
+					val file = shaderFiles[index]
+					try {
+						if (loadShader(file, true) == null) log.warn("Could not load project shader ${file.path()}")
+					} catch (failure: RuntimeException) {
+						log.warn("Could not load project shader ${file.path()}", failure)
+					}
 				}
 			}
 		}

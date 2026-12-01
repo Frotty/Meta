@@ -1,11 +1,16 @@
 package de.fatox.meta.assets
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.Pixmap
+import com.badlogic.gdx.utils.GdxRuntimeException
 import de.fatox.meta.api.crypto.HASH_LENGTH
 import de.fatox.meta.api.crypto.hash
+import de.fatox.meta.test.GdxTestEnvironment
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -14,12 +19,55 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class XPKLoaderTest {
+	@Test
+	fun `a rejected pack leaves no entries registered and can be retried`(@TempDir directory: File) {
+		GdxTestEnvironment.ensure()
+		val root = FileHandle(directory)
+		val loose = root.child("loose").apply { mkdirs() }
+		val packs = root.child("packs").apply { mkdirs() }
+		val pack = packs.child("content.xpk")
+		loose.child("shared.bin").writeBytes(byteArrayOf(1), false)
+		val provider = MetaAssetProvider()
+		try {
+			provider.loadRawAssetsFromFolder(loose)
+			withArchive(linkedMapOf("extra.bin" to byteArrayOf(2), "shared.bin" to byteArrayOf(3))) { file, _ ->
+				file.copyTo(pack)
+			}
+			assertFailsWith<GdxRuntimeException> { provider.loadPackedAssetsFromFolder(packs) }
+			assertFalse(provider.getResource("extra.bin", FileHandle::class.java).exists())
+			assertContentEquals(byteArrayOf(1), provider.getResource("shared.bin", FileHandle::class.java).readBytes())
+			withArchive(mapOf("extra.bin" to byteArrayOf(4))) { file, _ -> file.copyTo(pack) }
+			assertTrue(provider.loadPackedAssetsFromFolder(packs))
+			assertContentEquals(byteArrayOf(4), provider.getResource("extra.bin", FileHandle::class.java).readBytes())
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a synchronous asset load releases the archive cache when the queue drains`(@TempDir directory: File) {
+		GdxTestEnvironment.ensure()
+		val root = FileHandle(directory)
+		val pixels = Gdx.files.internal("meta-icon-error.png").readBytes()
+		withArchive(mapOf("packed.png" to pixels)) { file, _ -> file.copyTo(root.child("content.xpk")) }
+		val provider = MetaAssetProvider()
+		try {
+			provider.loadPackedAssetsFromFolder(root)
+			val packed = provider.getResource("packed.png", FileHandle::class.java) as XPKFileHandle
+			provider.getResource("packed.png", Pixmap::class.java)
+			assertTrue(packed.archive.isFullyReleased)
+		} finally {
+			provider.dispose()
+		}
+	}
+
 	@Test
 	fun `cooperative loader preserves existing XPK format`() {
 		withArchive(mapOf("textures/test.bin" to ByteArray(150_000) { (it * 31).toByte() })) { file, contents ->

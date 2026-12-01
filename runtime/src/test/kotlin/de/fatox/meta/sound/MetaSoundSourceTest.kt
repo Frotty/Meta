@@ -13,6 +13,8 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.AssetProvider
+import de.fatox.meta.api.NoSoundHandler
+import de.fatox.meta.api.SoundHandler
 import de.fatox.meta.api.model.MetaAudioVideoData
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.global
@@ -111,6 +113,38 @@ internal class MetaSoundSourceTest {
 	@Test
 	fun `distant tail preserves quiet awareness for important events`() {
 		assertEquals(0.05f, MetaSoundFalloff.gain(1f, MetaSoundAttenuation.SMOOTH, 0.05f), 0.0001f)
+	}
+
+	@Test
+	fun `an active loop stops on the original sound after its definition is changed`() {
+		global { singleton<SoundHandler> { NoSoundHandler } }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition().apply { isLooping = true }
+		assertNotNull(player.playSound(definition))
+		val replacement = RecordingSound()
+		definition.sound = replacement
+		definition.isLooping = false
+
+		player.stopAllSounds()
+		assertEquals(1, audio.sound.stopCalls)
+		assertEquals(0, replacement.stopCalls)
+	}
+
+	@Test
+	fun `a deferred one shot remains stoppable after waiting longer than its duration`() {
+		val posted = ArrayDeque<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.addLast(it) }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition().apply { minimumPauseMs = 0f }
+		val first = assertNotNull(player.playSound(definition))
+		MetaSoundHandle::class.java.getDeclaredField("startTime").apply {
+			isAccessible = true
+			setLong(first, first.startTime - definition.durationMs - 1)
+		}
+		assertNotNull(player.playSound(definition)) // Triggers pruning before either posted playback can run.
+		player.stopAllSounds()
+		while (posted.isNotEmpty()) posted.removeFirst().run()
+		assertEquals(0, audio.sound.playCalls)
 	}
 
 	@Test

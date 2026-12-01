@@ -1,9 +1,8 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.scenes.scene2d.Actor
-import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.Event
 import com.badlogic.gdx.scenes.scene2d.InputEvent
-import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import de.fatox.meta.api.extensions.cursorPointer
@@ -26,14 +25,6 @@ open class MetaButtonContainer(
 
 	val checkedValue = buttonModel.checkedValue
 	val disabledValue = buttonModel.disabledValue
-	private val nestedButtonIsolation = object : InputListener() {
-		override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-			// This listener is installed after the nested button's own handlers. The child keeps ownership of the
-			// press, while propagation ends before the composed parent can also become pressed or checked.
-			event.stop()
-			return false
-		}
-	}
 
 	init {
 		cursorPointer()
@@ -46,25 +37,15 @@ open class MetaButtonContainer(
 
 	override fun childrenChanged() {
 		super.childrenChanged()
-		isolateNestedButtons(this)
 		buttonModel.refreshDisabledAppearance()
 	}
 
-	override fun layout() {
-		// Also catches buttons added later inside an already attached nested group.
-		isolateNestedButtons(this)
-		super.layout()
-	}
-
-	private fun isolateNestedButtons(group: Group) {
-		val children = group.children
-		for (i in 0 until children.size) {
-			val child = children[i]
-			if (child is Button && !child.listeners.contains(nestedButtonIsolation, true)) {
-				child.addListener(nestedButtonIsolation)
-			}
-			if (child is Group) isolateNestedButtons(child)
+	override fun notify(event: Event, capture: Boolean): Boolean {
+		if (!capture && event is InputEvent && event.type == InputEvent.Type.touchDown && event.targetsNestedButton(this)) {
+			event.stop()
+			return event.isCancelled
 		}
+		return super.notify(event, capture)
 	}
 
 	override fun setMetaFocused(focused: Boolean) {
