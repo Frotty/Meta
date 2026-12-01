@@ -72,13 +72,17 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 		setColor(1f, 1f, 1f, 0f)
 		clearActions()
 		addAction(Actions.alpha(0.95f, 0.75f))
+		captureCursorState()
+		Gdx.input.isCursorCatched = false
+		focusDialog()
+	}
+
+	internal fun captureCursorState() {
 		// Remember the caller's cursor-catch state so onRemovedFromStage can restore it on EVERY exit path.
 		if (!cursorCatchedCaptured) {
 			previousCursorCatched = Gdx.input.isCursorCatched
 			cursorCatchedCaptured = true
 		}
-		Gdx.input.isCursorCatched = false
-		focusDialog()
 	}
 
 	/**

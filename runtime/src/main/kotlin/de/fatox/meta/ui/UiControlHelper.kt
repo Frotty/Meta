@@ -102,7 +102,7 @@ class UiControlHelper @JvmOverloads constructor(
 	private var transientBackTarget: TransientControls? = null
 	private var nativeConfirmKey = -1
 
-	private class ModalFocus(var actor: Actor, val root: Group?)
+	private class ModalFocus(var actor: Actor, var root: Group?)
 
 	private class TransientControls(
 		val root: Group,
@@ -206,11 +206,17 @@ class UiControlHelper @JvmOverloads constructor(
 	}
 
 	fun focusFirstIn(root: Group, preferred: Actor? = null): Actor? {
-		val first = preferred?.takeIf { isNavigable(it) && it.isDescendantOf(root) } ?: firstNavigable(root)
 		if (!isInsideModal(root)) {
-			if (first != null) selectedActor = first
+			if (root.enclosingDialog() == null) {
+				beforeModal?.let { saved ->
+					saved.root = root
+					saved.actor = preferred?.takeIf { isNavigable(it) && it.isDescendantOf(root) && it.enclosingDialog() == null }
+						?: firstNavigable(root, backgroundOnly = true) ?: emptySelection
+				}
+			}
 			return null
 		}
+		val first = preferred?.takeIf { isNavigable(it) && it.isDescendantOf(root) } ?: firstNavigable(root)
 		focusedRoot = root
 		if (first != null) selectedActor = first
 		return first
@@ -235,7 +241,7 @@ class UiControlHelper @JvmOverloads constructor(
 		focusedRoot = saved.root?.takeIf { it.stage === fallback.stage && it.ascendantsVisible() }
 		val previous = saved.actor.takeIf { it.stage === fallback.stage && canFocus(it) }
 		if (previous != null && focusedRoot?.let { !previous.isDescendantOf(it) } == true) focusedRoot = null
-		selectedActor = previous ?: firstNavigable(focusedRoot ?: fallback) ?: emptySelection
+		selectedActor = previous ?: firstNavigable(focusedRoot ?: fallback, backgroundOnly = true) ?: emptySelection
 	}
 
 	private fun isInsideModal(actor: Actor): Boolean {
@@ -634,12 +640,12 @@ class UiControlHelper @JvmOverloads constructor(
 		}
 	}
 
-	private fun firstNavigable(group: Group): Actor? {
+	private fun firstNavigable(group: Group, backgroundOnly: Boolean = false): Actor? {
 		for (index in 0 until group.children.size) {
 			val actor = group.children[index]
-			if (!actor.isVisible) continue
+			if (!actor.isVisible || (backgroundOnly && actor is MetaDialog)) continue
 			if (isNavigable(actor)) return actor
-			if (actor is Group) firstNavigable(actor)?.let { return it }
+			if (actor is Group) firstNavigable(actor, backgroundOnly)?.let { return it }
 		}
 		return null
 	}

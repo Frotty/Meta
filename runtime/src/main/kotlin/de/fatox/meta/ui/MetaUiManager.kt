@@ -469,6 +469,7 @@ class MetaUiManager : UIManager {
 					// beneath it and gives it focus. Re-add (remove first) so re-showing pushes it back to the top.
 					modalDialogs.remove(this)
 					modalDialogs.add(this)
+					captureCursorState()
 					// Capture the screen's controller focus before show() can select a dialog action, even in a batch.
 					updateDialogFocus(visibleBackdropDialog())
 				}
