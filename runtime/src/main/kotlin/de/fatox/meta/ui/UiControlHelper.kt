@@ -94,14 +94,19 @@ class UiControlHelper @JvmOverloads constructor(
 	private val emptySelection = Actor()
 	private var selectedActorBacking: Actor = emptySelection
 	private var focusedRoot: Group? = null
+	private var modalRoot: Group? = null
+	private var beforeModal: ModalFocus? = null
 	private var transientControls: TransientControls? = null
 	private var transientBackKey = -1
 	private var transientBackFromController = false
 	private var transientBackTarget: TransientControls? = null
 	private var nativeConfirmKey = -1
 
+	private class ModalFocus(var actor: Actor, val root: Group?)
+
 	private class TransientControls(
 		val root: Group,
+		val modalOwner: Group?,
 		val previous: TransientControls?,
 		val previousRoot: Group?,
 		val previouslySelected: Actor,
@@ -153,6 +158,10 @@ class UiControlHelper @JvmOverloads constructor(
 	var selectedActor: Actor
 		get() = selectedActorBacking
 		set(value) {
+			if (!isInsideModal(value)) {
+				if (value.enclosingDialog() == null && canFocus(value)) beforeModal?.actor = value
+				return
+			}
 			selectActor(value, focus = true)
 		}
 
@@ -197,14 +206,51 @@ class UiControlHelper @JvmOverloads constructor(
 	}
 
 	fun focusFirstIn(root: Group, preferred: Actor? = null): Actor? {
-		focusedRoot = root
-		if (preferred != null && isNavigable(preferred) && preferred.isDescendantOf(root)) {
-			selectedActor = preferred
-			return preferred
+		val first = preferred?.takeIf { isNavigable(it) && it.isDescendantOf(root) } ?: firstNavigable(root)
+		if (!isInsideModal(root)) {
+			if (first != null) selectedActor = first
+			return null
 		}
-		val first = firstNavigable(root) ?: return null
-		selectedActor = first
+		focusedRoot = root
+		if (first != null) selectedActor = first
 		return first
+	}
+
+	/** The top backdrop dialog owns navigation even if code behind it requests focus. */
+	internal fun setModalFocus(root: Group?, fallback: Group) {
+		if (modalRoot === root) return
+		if (modalRoot == null && root != null) {
+			val previous = selectedActor.takeUnless { it.isDescendantOf(root) } ?: emptySelection
+			val previousRoot = focusedRoot?.takeUnless { it.isDescendantOf(root) }
+			beforeModal = ModalFocus(previous, previousRoot)
+		}
+		modalRoot = root
+		for (index in MetaUiAction.entries.indices) cancelRepeat(MetaUiAction.entries[index])
+		if (root != null) {
+			if (!isInsideModal(selectedActor)) selectActor(emptySelection, focus = true)
+			return
+		}
+		val saved = beforeModal ?: return
+		beforeModal = null
+		focusedRoot = saved.root?.takeIf { it.stage === fallback.stage && it.ascendantsVisible() }
+		val previous = saved.actor.takeIf { it.stage === fallback.stage && canFocus(it) }
+		if (previous != null && focusedRoot?.let { !previous.isDescendantOf(it) } == true) focusedRoot = null
+		selectedActor = previous ?: firstNavigable(focusedRoot ?: fallback) ?: emptySelection
+	}
+
+	private fun isInsideModal(actor: Actor): Boolean {
+		val dialog = modalRoot ?: return true
+		if (actor === emptySelection || actor.isDescendantOf(dialog)) return true
+		val popup = transientControls ?: return false
+		return !popup.closed && popup.modalOwner === dialog && actor.isDescendantOf(popup.root)
+	}
+
+	private fun ensureModalSelection() {
+		val root = modalRoot ?: return
+		if (!canFocus(selectedActor) || !isInsideModal(selectedActor)) {
+			val popup = transientControls?.takeIf { !it.closed && it.modalOwner === root && it.root.stage != null }
+			if (focusFirstIn(popup?.root ?: root) == null) selectedActor = emptySelection
+		}
 	}
 
 	/** Keeps a stage-attached popup isolated and restores its opener when the popup closes. */
@@ -214,7 +260,7 @@ class UiControlHelper @JvmOverloads constructor(
 		useHelperFocus: Boolean = true,
 		onBack: () -> Unit,
 	): () -> Unit {
-		val scope = TransientControls(root, transientControls, focusedRoot, selectedActor, activated, useHelperFocus, onBack)
+		val scope = TransientControls(root, modalRoot, transientControls, focusedRoot, selectedActor, activated, useHelperFocus, onBack)
 		transientControls = scope
 		if (useHelperFocus) {
 			if (focusFirstIn(root, preferred) == null) selectedActor = emptySelection
@@ -250,6 +296,7 @@ class UiControlHelper @JvmOverloads constructor(
 	private val transientInputHandler: (Int, Boolean, Boolean) -> Boolean = handler@{ keycode, down, controller ->
 		if (down) {
 			val controls = transientControls ?: return@handler false
+			if (controls.modalOwner !== modalRoot) return@handler false
 			val stage = controls.root.stage ?: return@handler false
 			val editing = stage.keyboardFocus is TextField
 			if (!controller && editing) return@handler false
@@ -376,6 +423,8 @@ class UiControlHelper @JvmOverloads constructor(
 		setFocusedActor(null)
 		selectedActorBacking = emptySelection
 		focusedRoot = null
+		modalRoot = null
+		beforeModal = null
 		transientControls = null
 	}
 
@@ -462,6 +511,7 @@ class UiControlHelper @JvmOverloads constructor(
 
 	private fun navigate(action: MetaUiAction) {
 		if (!activated || !canMove) return
+		ensureModalSelection()
 		if (canFocus(selectedActor) && (selectedActor as? MetaUiActionHandler)?.handleMetaUiAction(action) == true) return
 		selectedActor = when (action) {
 			MetaUiAction.NAVIGATE_UP -> getNextY(up = true)
@@ -479,6 +529,7 @@ class UiControlHelper @JvmOverloads constructor(
 			action == MetaUiAction.NAVIGATE_RIGHT
 
 	private fun activateSelectedActor() {
+		if (activated) ensureModalSelection()
 		val actor = selectedActor
 		val actorStage = actor.stage ?: return
 		if (
@@ -556,6 +607,7 @@ class UiControlHelper @JvmOverloads constructor(
 
 			val scopedRoot = selectedActor.enclosingDialog()
 				?: focusedRoot?.takeIf { selectedActor.isDescendantOf(it) }
+				?: modalRoot
 			if (scopedRoot != null) {
 				targetsInGroup(scopedRoot)
 				return targets
