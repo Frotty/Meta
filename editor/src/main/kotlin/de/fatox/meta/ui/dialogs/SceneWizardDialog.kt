@@ -31,10 +31,15 @@ class SceneWizardDialog : MetaDialog("Scene Wizard", true) {
 		visTable.row()
 		contentTable.add(visTable).top().growX()
 		dialogListener = DialogListener { any ->
-			close()
 			if (any == true) {
-				sceneManager.createNew(sceneNameTF.textField.text)
+				try {
+					sceneManager.createNew(sceneNameTF.textField.text)
+				} catch (failure: IllegalArgumentException) {
+					statusLabel.setText(failure.message.orEmpty())
+					return@DialogListener
+				}
 			}
+			close()
 		}
 		pack()
 	}

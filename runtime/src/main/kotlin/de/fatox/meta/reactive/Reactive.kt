@@ -631,6 +631,8 @@ private class ComputedNode<T>(
 	private val compute: () -> T,
 	private val equals: (T, T) -> Boolean,
 ) : ReactiveNode(), ReactiveValue<T> {
+	private var updating = false
+	private var evaluationFailed = false
 	private var cached: Any? = UNSET
 
 	init {
@@ -641,22 +643,38 @@ private class ComputedNode<T>(
 		get() {
 			// Bring ourselves up to date FIRST, then subscribe - so the version a dependent records is our final,
 			// post-recompute version. (Recording it before recompute would make every recheck look like a change.)
-			updateIfNecessary()
-			trackRead()
+			try {
+				updateIfNecessary()
+			} finally {
+				// Keep the dependency on a failed read so the consumer can retry. A recursive read would add a cycle.
+				if (!updating) trackRead()
+			}
 			@Suppress("UNCHECKED_CAST")
 			return cached as T
 		}
 
 	override fun onStale(wasClean: Boolean) {
 		// Our cached value may now be out of date - tell downstream observers to re-check (not necessarily re-run).
-		if (wasClean) notifyObservers(NodeState.CHECK)
+		// After a failed evaluation, downstream effects may already have consumed their pending checks.
+		if (wasClean || evaluationFailed) {
+			evaluationFailed = false
+			notifyObservers(NodeState.CHECK)
+		}
 	}
 
 	override fun updateIfNecessary() {
-		when (state) {
-			NodeState.CLEAN -> return
-			NodeState.CHECK -> if (anySourceChanged()) recompute() else state = NodeState.CLEAN
-			NodeState.DIRTY -> recompute()
+		if (state == NodeState.CLEAN) return
+		if (updating) throw ReactiveCycleException("Reactive cycle detected while evaluating a computed value")
+		updating = true
+		try {
+			if (state == NodeState.DIRTY || anySourceChanged()) recompute() else state = NodeState.CLEAN
+			evaluationFailed = false
+		} catch (failure: Throwable) {
+			state = NodeState.DIRTY
+			evaluationFailed = true
+			throw failure
+		} finally {
+			updating = false
 		}
 	}
 

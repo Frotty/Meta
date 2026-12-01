@@ -2,7 +2,6 @@ package de.fatox.meta.ui.dialogs
 
 import com.badlogic.gdx.utils.Align
 import de.fatox.meta.api.model.GLShaderData
-import de.fatox.meta.api.ui.getWindow
 import de.fatox.meta.ide.ProjectManager
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.shader.MetaShaderLibrary
@@ -15,7 +14,6 @@ import de.fatox.meta.ui.components.MetaTextButton
 import de.fatox.meta.ui.components.MetaValidTextField
 import de.fatox.meta.ui.windows.MetaDialog
 import de.fatox.meta.ui.windows.MetaDialog.DialogListener
-import de.fatox.meta.ui.windows.ShaderLibraryWindow
 
 class ShaderWizardDialog : MetaDialog("Shader Wizard", true) {
 	private val shaderLibrary: MetaShaderLibrary by lazyInject()
@@ -52,9 +50,15 @@ class ShaderWizardDialog : MetaDialog("Shader Wizard", true) {
 				val vertFile = projectManager.relativize(vertexSelect.file!!)
 				val fragFile = projectManager.relativize(fragmentSelect.file!!)
 				val shaderData = GLShaderData(shaderNameTF.textField.text, vertFile, fragFile)
-				val glShaderHandle = shaderLibrary.newShader(shaderData)!!
-				val window = uiManager.getWindow<ShaderLibraryWindow>()
-				window.addShader(glShaderHandle)
+				try {
+					if (shaderLibrary.newShader(shaderData) == null) {
+						statusLabel.setText("The selected shader sources could not be opened")
+						return@DialogListener
+					}
+				} catch (failure: IllegalArgumentException) {
+					statusLabel.setText(failure.message.orEmpty())
+					return@DialogListener
+				}
 			}
 			close()
 		}

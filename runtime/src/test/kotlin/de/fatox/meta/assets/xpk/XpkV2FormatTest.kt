@@ -517,12 +517,21 @@ class XpkV2FormatTest {
 
 	@Test
 	fun `duplicate and empty entry paths are rejected at pack time`() {
-		val writer = XpkWriter(testProfile())
-		writer.add("a/b.bin", ByteArray(4))
-		assertFailsWith<IllegalArgumentException> { writer.add("a/b.bin", ByteArray(4)) }
+		val profile = testProfile()
+		val writer = XpkWriter(profile)
+		val original = byteArrayOf(1, 2, 3, 4)
+		writer.add("a/b.bin", original)
+		assertFailsWith<IllegalArgumentException> { writer.add("a/b.bin", ByteArray(5)) }
 		assertFailsWith<IllegalArgumentException> { writer.add("./", ByteArray(4)) }
 		// Normalisation means these are the same path, so the second is a duplicate too.
-		assertFailsWith<IllegalArgumentException> { writer.add("a\\b.bin", ByteArray(4)) }
+		assertFailsWith<IllegalArgumentException> { writer.add("a\\b.bin", ByteArray(6)) }
+		val file = writeBytes(writer.build())
+		try {
+			val archive = checkNotNull(XpkV2Archive.openOrNull(profile, FileHandle(file)))
+			archive.use { assertContentEquals(original, it.find("a/b.bin")?.readBytes()) }
+		} finally {
+			file.delete()
+		}
 	}
 
 	// ---- helpers --------------------------------------------------------------------------------------------

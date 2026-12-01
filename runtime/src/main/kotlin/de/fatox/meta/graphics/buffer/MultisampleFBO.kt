@@ -179,15 +179,19 @@ class MultisampleFBO(var bufferBuilder: GLFrameBufferBuilder<out MultisampleFBO>
 			Gdx.gl.glDeleteTexture(textureHandles[i])
 		}
 		textureHandles.clear()
-		if (bufferBuilder.hasPackedStencilDepthRenderBuffer) {
-			Gdx.gl20.glDeleteRenderbuffer(depthStencilPackedBufferHandle)
-		} else {
-			if (bufferBuilder.hasDepthRenderBuffer) Gdx.gl20.glDeleteRenderbuffer(depthbufferHandle)
-			if (bufferBuilder.hasStencilRenderBuffer) Gdx.gl20.glDeleteRenderbuffer(stencilbufferHandle)
-		}
-		Gdx.gl20.glDeleteFramebuffer(framebufferHandle)
+		textureAttachments = 0
+		if (depthStencilPackedBufferHandle != 0) Gdx.gl20.glDeleteRenderbuffer(depthStencilPackedBufferHandle)
+		if (depthbufferHandle != 0) Gdx.gl20.glDeleteRenderbuffer(depthbufferHandle)
+		if (stencilbufferHandle != 0) Gdx.gl20.glDeleteRenderbuffer(stencilbufferHandle)
+		depthStencilPackedBufferHandle = 0
+		depthbufferHandle = 0
+		stencilbufferHandle = 0
+		if (framebufferHandle != 0) Gdx.gl20.glDeleteFramebuffer(framebufferHandle)
+		framebufferHandle = 0
 		buffers[Gdx.app]?.removeValue(this, true)
-		nonMultisampledFbo?.dispose()
+		val resolveTarget = nonMultisampledFbo
+		nonMultisampledFbo = null
+		resolveTarget?.dispose()
 	}
 
 	/**

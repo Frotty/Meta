@@ -37,7 +37,7 @@ class MetaAnimationHandler(
 	}
 
 	override fun queue(animation: Animation<TextureRegion>) {
-		if (animationQueue.isEmpty || animationQueue.peek() !== animation) {
+		if (!animationQueue.contains(animation, true)) {
 			animationQueue.add(animation)
 		}
 	}
@@ -46,14 +46,16 @@ class MetaAnimationHandler(
 		if (!isPlaying) return
 
 		stateTime += delta
-		if (currentAnimation.playMode == PlayMode.NORMAL && currentAnimation.isAnimationFinished(stateTime)) {
-			if (animationQueue.size > 0) {
-				currentAnimation = animationQueue.pop()
-				stateTime = 0f
-			} else {
-				stateTime = currentAnimation.animationDuration
+		while (currentAnimation.playMode == PlayMode.NORMAL || currentAnimation.playMode == PlayMode.REVERSED) {
+			val duration = currentAnimation.animationDuration
+			if (stateTime < duration) return
+			if (animationQueue.isEmpty) {
+				stateTime = duration
 				isPlaying = false
+				return
 			}
+			stateTime -= duration
+			currentAnimation = animationQueue.removeIndex(0)
 		}
 	}
 

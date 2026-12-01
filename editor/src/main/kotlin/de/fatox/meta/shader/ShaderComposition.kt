@@ -68,12 +68,17 @@ class ShaderComposition(val compositionHandle: FileHandle, var data: MetaShaderC
 	}
 
 	fun removeBufferHandle(handle: RenderBufferHandle) {
-		bufferHandles.removeValue(handle, true)
-		data.renderBuffers.removeValue(handle.data, true)
+		if (bufferHandles.removeValue(handle, true)) {
+			data.renderBuffers.removeValue(handle.data, true)
+			handle.dispose()
+		}
 	}
 
 	fun setShader(handle: RenderBufferHandle, selected: GLShaderHandle) {
-		handle.data.metaShaderPath = projectManager.relativize(selected.shaderHandle)
+		val default = shaderLibrary.defaultShaderPath
+		handle.data.metaShaderPath = if (selected === shaderLibrary.getShaderHandle(default)) {
+			default
+		} else projectManager.relativize(selected.shaderHandle)
 		handle.metaShader.dispose()
 		handle.metaShader = assignShader(handle.data)
 	}

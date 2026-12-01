@@ -114,6 +114,38 @@ internal class MetaSoundSourceTest {
 	}
 
 	@Test
+	fun `stopping a global loop releases playback and its instance slot`() {
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition(maxInstances = 1).apply {
+			isLooping = true
+			minimumPauseMs = 0f
+		}
+		val playing = assertNotNull(player.playSound(definition))
+
+		player.stopSound(playing)
+
+		assertTrue(playing.isDone)
+		assertEquals(1, audio.sound.stopCalls)
+		assertNotNull(player.playSound(definition))
+	}
+
+	@Test
+	fun `positional playback can replace a global loop without orphaning it`() {
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition(maxInstances = 1).apply {
+			isLooping = true
+			minimumPauseMs = 0f
+		}
+		val first = assertNotNull(player.playSound(definition))
+		assertNotNull(player.playSound(definition, Vector2.Zero))
+
+		assertTrue(first.isDone)
+		assertEquals(1, audio.sound.stopCalls)
+		player.stopAllSounds()
+		assertEquals(2, audio.sound.stopCalls)
+	}
+
+	@Test
 	fun `event critical positional playback admits every requested event when cooldown is disabled`() {
 		val player = MetaSoundPlayer()
 		val definition = recordingDefinition(maxInstances = 16).apply { minimumPauseMs = 0f }
@@ -274,6 +306,7 @@ private class RecordingAudio : Audio {
 private class RecordingSound : Sound {
 	var loopCalls = 0
 	var playCalls = 0
+	var stopCalls = 0
 	var lastPlayVolume = 0f
 	var lastPanVolume = 0f
 
@@ -303,7 +336,9 @@ private class RecordingSound : Sound {
 	override fun pause() = Unit
 	override fun resume() = Unit
 	override fun dispose() = Unit
-	override fun stop(soundId: Long) = Unit
+	override fun stop(soundId: Long) {
+		stopCalls++
+	}
 	override fun pause(soundId: Long) = Unit
 	override fun resume(soundId: Long) = Unit
 	override fun setLooping(soundId: Long, looping: Boolean) = Unit

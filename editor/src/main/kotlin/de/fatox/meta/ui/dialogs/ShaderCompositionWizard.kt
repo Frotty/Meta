@@ -26,7 +26,12 @@ class ShaderCompositionWizard : MetaDialog("Composition Wizard", true) {
 		contentTable.add(visTable).top().growX()
 		dialogListener = DialogListener { any ->
 			if (any == true) {
-				metaShaderComposer.newShaderComposition(compNameTF.textField.text)
+				try {
+					metaShaderComposer.newShaderComposition(compNameTF.textField.text)
+				} catch (failure: IllegalArgumentException) {
+					statusLabel.setText(failure.message.orEmpty())
+					return@DialogListener
+				}
 			}
 			close()
 		}

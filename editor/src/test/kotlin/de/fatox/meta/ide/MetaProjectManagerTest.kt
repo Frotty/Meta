@@ -1,0 +1,128 @@
+package de.fatox.meta.ide
+
+import com.badlogic.gdx.Files
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.PerspectiveCamera
+import com.badlogic.gdx.utils.Json
+import de.fatox.meta.api.graphics.Renderer
+import de.fatox.meta.api.model.MetaProjectData
+import de.fatox.meta.api.model.MetaSceneData
+import de.fatox.meta.assets.MetaData
+import de.fatox.meta.injection.MetaInject
+import de.fatox.meta.shader.MetaShaderComposer
+import de.fatox.meta.shader.MetaShaderLibrary
+import de.fatox.meta.test.MetaHeadlessUi
+import de.fatox.meta.test.RecordingUiManager
+import de.fatox.meta.ui.MetaEditorUI
+import de.fatox.meta.ui.tabs.SceneTab
+import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class MetaProjectManagerTest {
+	@Test
+	fun `saving a project preserves the loaded root after the folder is renamed`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			val renamedFolder = FileHandle(directory.resolve("checked-out-project").toFile()).apply { mkdirs() }
+			val projectFile = renamedFolder.child(MetaProjectData.PROJECT_FILE_NAME)
+			projectFile.writeString(Json().toJson(MetaProjectData("Original")), false)
+			manager.loadProject(renamedFolder)
+
+			manager.saveProject(MetaProjectData("Renamed"))
+
+			assertEquals(renamedFolder.path(), manager.currentProjectRoot.path())
+			assertEquals("Renamed", Json().fromJson(MetaProjectData::class.java, projectFile).name)
+			assertFalse(renamedFolder.child("Renamed").exists())
+		}
+	}
+
+	@Test
+	fun `opening a second project replaces the old project home`(@TempDir directory: Path) {
+		withEditor(directory) { manager, editor ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("First"))
+			manager.loadProject(root.child("First"))
+			assertThrows(IllegalArgumentException::class.java) { manager.newProject(root, MetaProjectData("First")) }
+			val browser = AssetDiscoverer().apply { setRoot("") }
+			browser.openChild("assets")
+			assertEquals("assets", browser.currentFolder?.name())
+			manager.newProject(root, MetaProjectData("Second"))
+			manager.loadProject(root.child("Second"))
+
+			assertEquals(root.child("Second"), browser.currentFolder)
+			assertEquals("home@Second", editor.currentTab?.tabTitle)
+			assertFalse(editor.tryFocusTab("home@First"))
+			assertNull(manager.loadProject(root.child("Missing")))
+			assertEquals("home@Second", editor.currentTab?.tabTitle)
+		}
+	}
+
+	@Test
+	fun `scenes with the same filename open independently and close on project switch`(@TempDir directory: Path) {
+		withEditor(directory) { manager, editor ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("First"))
+			manager.loadProject(root.child("First"))
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			composer.newShaderComposition("default")
+			assertThrows(IllegalArgumentException::class.java) { composer.newShaderComposition("default") }
+			assertEquals("default", composer.currentComposition?.data?.name)
+			val sceneManager = MetaSceneManager()
+			val firstScene = sceneManager.createNew("same")
+			assertEquals(firstScene, (editor.currentTab as SceneTab).sceneHandle)
+			assertThrows(IllegalArgumentException::class.java) { sceneManager.createNew("same") }
+			val otherFile = root.child("First/scenes/alternate/same.metascene")
+			otherFile.writeString(Json().toJson(MetaSceneData("other")), false)
+			sceneManager.loadScene(otherFile)
+			assertEquals(otherFile, (editor.currentTab as SceneTab).sceneHandle.sceneFile)
+			sceneManager.loadScene(firstScene.sceneFile)
+			assertEquals(firstScene, (editor.currentTab as SceneTab).sceneHandle)
+
+			manager.newProject(root, MetaProjectData("Second"))
+			manager.loadProject(root.child("Second"))
+			assertFalse(editor.tryFocusTab("same.metascene"))
+			assertNull(composer.currentComposition)
+			assertEquals(0, composer.compositions.size)
+		}
+	}
+
+	private fun withEditor(directory: Path, test: (MetaProjectManager, MetaEditorUI) -> Unit) {
+		MetaHeadlessUi.install(uiManager = { RecordingUiManager() })
+		val files = Gdx.files
+		try {
+			val bundledAssets = FileHandle("../assets")
+			Gdx.files = object : Files by files {
+				override fun internal(path: String): FileHandle = bundledAssets.child(path)
+			}
+			val editor = MetaEditorUI()
+			val manager = MetaProjectManager()
+			MetaInject.global {
+				singleton(Json(), "default")
+				singleton("editor-test", "gameName")
+				singleton { MetaData(FileHandle(directory.resolve("settings").toFile())) }
+				singleton(editor)
+				singleton<ProjectManager>(manager)
+				singleton { AssetDiscoverer() }
+				singleton { MetaShaderLibrary() }
+				singleton { MetaShaderComposer() }
+				singleton { PerspectiveCamera() }
+				singleton<Renderer> {
+					object : Renderer {
+						override fun render(x: Float, y: Float) = Unit
+						override fun rebuild(width: Int, height: Int) = Unit
+						override fun rebuildCache() = Unit
+					}
+				}
+			}
+			test(manager, editor)
+		} finally {
+			Gdx.files = files
+			MetaHeadlessUi.dispose()
+		}
+	}
+}

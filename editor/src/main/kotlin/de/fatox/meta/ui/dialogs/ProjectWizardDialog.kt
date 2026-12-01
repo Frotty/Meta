@@ -87,7 +87,12 @@ class ProjectWizardDialog : MetaDialog("Project Wizard", true) {
 		dialogListener = DialogListener { any ->
 			if (any == true) {
 				val metaProjectData = MetaProjectData(projectNameTF.textField.text)
-				projectManager.newProject(rootFileValue.peek()!!, metaProjectData)
+				try {
+					projectManager.newProject(rootFileValue.peek()!!, metaProjectData)
+				} catch (failure: IllegalArgumentException) {
+					statusLabel.setText(failure.message.orEmpty())
+					return@DialogListener
+				}
 				projectManager.loadProject(projectManager.currentProjectRoot)
 			}
 			close()

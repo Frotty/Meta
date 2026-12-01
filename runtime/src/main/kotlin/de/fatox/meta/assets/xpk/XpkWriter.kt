@@ -42,7 +42,7 @@ class XpkWriter(private val profile: XpkProfile) {
 		require(XpkFormat.isPackableEntrySize(bytes.size)) {
 			"Entry $normalised is ${bytes.size} bytes, over the ${XpkFormat.MAX_BLOCK_RAW_SIZE}-byte block limit"
 		}
-		require(sources.put(normalised, bytes) == null) { "Duplicate entry path: $normalised" }
+		require(sources.putIfAbsent(normalised, bytes) == null) { "Duplicate entry path: $normalised" }
 		return this
 	}
 

@@ -104,8 +104,9 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 
 	private fun refreshFolderView() {
 		adapter!!.clear()
-		if (assetDiscoverer.currentFolder!!.path() != assetDiscoverer.root!!.path()) {
-			adapter!!.add(object : FolderModel(assetDiscoverer.currentFolder!!.parent()) {
+		val current = assetDiscoverer.currentFolder
+		if (current != null && current != assetDiscoverer.root) {
+			adapter!!.add(object : FolderModel(current.parent()) {
 				override fun toString(): String {
 					return "../"
 				}
@@ -121,6 +122,12 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 	fun refresh() {
 		createFilePane()
 		refreshFolderView()
+	}
+
+	override fun onShown() {
+		super.onShown()
+		reactiveScope.subscribe(assetDiscoverer.changes, ::refresh)
+		refresh()
 	}
 
 	fun enableSelectionMode(selectListener: SelectListener) {
@@ -141,8 +148,8 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 
 	init {
 		setSize(500f, 200f)
-		loadLastFolder()
 		setup()
+		loadLastFolder()
 		refresh()
 	}
 }

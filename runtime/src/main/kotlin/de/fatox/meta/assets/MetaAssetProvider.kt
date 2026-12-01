@@ -10,7 +10,6 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.TextureAtlas
-import com.badlogic.gdx.graphics.g2d.TextureAtlas.AtlasRegion
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.g3d.Model
 import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
@@ -67,7 +66,7 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	private val atlasCache = Array<TextureAtlas>()
-	private val animCache = IntMap<Array<out TextureRegion>>()
+	private val animCache = ObjectMap<String, IntMap<Array<out TextureRegion>>>()
 	private val fileCache = ObjectMap<String, FileHandle>()
 	private val fileOrigins = ObjectMap<String, String>()
 	private val openArchives = Array<XpkArchive>()
@@ -401,24 +400,17 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	override fun loadAnimationFrames(baseName: String, frames: Int): Array<out TextureRegion> {
-		val key = 31 * baseName.hashCode() + frames
-		if (!animCache.containsKey(key)) {
-			var regions: Array<AtlasRegion>? = null
-			for (atlasIndex in 0 until atlasCache.size) {
-				val candidate = atlasCache[atlasIndex].findRegions(baseName)
-				if (candidate.size > 0) {
-					regions = candidate
-					break
-				}
-			}
-
-			if (regions != null) {
-				if (frames > -1) regions.setSize(frames) // limit to the request number of frames
-				animCache.put(key, regions)
-			} else
-				throw GdxRuntimeException("couldn't load $baseName")
+		val limit = if (frames < 0) -1 else frames
+		animCache[baseName]?.get(limit)?.let { return it }
+		for (atlasIndex in 0 until atlasCache.size) {
+			val regions = atlasCache[atlasIndex].findRegions(baseName)
+			if (regions.isEmpty) continue
+			if (limit >= 0 && limit < regions.size) regions.truncate(limit)
+			val byLimit = animCache[baseName] ?: IntMap<Array<out TextureRegion>>().also { animCache.put(baseName, it) }
+			byLimit.put(limit, regions)
+			return regions
 		}
-		return animCache[key]
+		throw GdxRuntimeException("couldn't load $baseName")
 	}
 
 	internal inner class MetaFileHandleResolver : FileHandleResolver {

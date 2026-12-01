@@ -25,6 +25,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 
 	// Fading out
 	private var isFadingOut = false
+	internal var updatesPosition = false
 
 	// For 2D positioning
 	var soundPos: Vector2 = Vector2.Zero.cpy()

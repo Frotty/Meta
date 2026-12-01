@@ -48,6 +48,18 @@ class ShaderLibraryWindow : MetaWindow("Shader Library", true, true) {
 		visTable.defaults().pad(4f)
 		scrollPane = MetaScrollPane(visTable)
 		contentTable.add(scrollPane).top().grow()
+	}
+
+	override fun onShown() {
+		super.onShown()
+		reactiveScope.effect("shader library contents") {
+			shaderLibrary.changes()
+			refreshShaders()
+		}
+	}
+
+	private fun refreshShaders() {
+		visTable.clearChildren()
 		val shaders = shaderLibrary.getLoadedShaders()
 		for (index in 0 until shaders.size) {
 			addShader(shaders[index])
