@@ -80,9 +80,11 @@ internal class MetaControllerCaptureTest {
 		MetaControllerListener.buttonUp(second, confirm)
 		assertEquals(listOf(Input.Keys.ENTER, MetaUiControllerKeys.keyFor(two, MetaUiAction.CONFIRM, profiles[two])), input.keysDown)
 
-		val nextBindings = MetaUiInputBindings().apply { setControllerButtonCodes(MetaUiAction.BACK, 24) }
+		val primaryBack = 8
+		val secondaryBack = 9
+		val nextBindings = MetaUiInputBindings().apply { setControllerButtonCodes(MetaUiAction.BACK, primaryBack) }
 		val nextProfiles = MetaUiInputProfiles()
-		nextProfiles[two].setControllerButtonCodes(MetaUiAction.BACK, 25)
+		nextProfiles[two].setControllerButtonCodes(MetaUiAction.BACK, secondaryBack)
 		global(clear = true) {
 			singleton(nextBindings)
 			singleton(nextProfiles)
@@ -90,10 +92,10 @@ internal class MetaControllerCaptureTest {
 		val replacement = RecordingInput()
 		MetaControllerListener.metaInput = replacement
 		try {
-			MetaControllerListener.buttonDown(controller, 24)
-			MetaControllerListener.buttonUp(controller, 24)
-			MetaControllerListener.buttonDown(second, 25)
-			MetaControllerListener.buttonUp(second, 25)
+			MetaControllerListener.buttonDown(controller, primaryBack)
+			MetaControllerListener.buttonUp(controller, primaryBack)
+			MetaControllerListener.buttonDown(second, secondaryBack)
+			MetaControllerListener.buttonUp(second, secondaryBack)
 			assertEquals(listOf(Input.Keys.ESCAPE, MetaUiControllerKeys.keyFor(two, MetaUiAction.BACK, nextProfiles[two])), replacement.keysDown)
 		} finally {
 			MetaControllerListener.disconnected(second)

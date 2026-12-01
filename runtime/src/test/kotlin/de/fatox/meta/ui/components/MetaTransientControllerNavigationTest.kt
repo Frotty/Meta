@@ -176,7 +176,7 @@ class MetaTransientControllerNavigationTest {
 		val second = UiControlHelper(playerTwo, profiles[playerTwo].apply { resetControllerDefaults() })
 		val firstPad = FakeController()
 		val secondPad = FakeController()
-		val backButton = 15
+		val backButton = 8
 		profiles[MetaPlayer.ONE].setControllerButtonCodes(MetaUiAction.BACK, backButton)
 		MetaControllerListener.assignPlayer(secondPad, playerTwo)
 		controller.addGlobalInputProcessor(stage)

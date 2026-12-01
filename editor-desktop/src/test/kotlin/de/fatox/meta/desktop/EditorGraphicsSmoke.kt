@@ -5,15 +5,15 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration.GLEmulation
-import com.badlogic.gdx.controllers.Controllers
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.GL30
+import com.badlogic.gdx.graphics.Pixmap
+import com.badlogic.gdx.graphics.glutils.FrameBuffer
 import com.badlogic.gdx.utils.BufferUtils
 import com.badlogic.gdx.utils.Json
 import de.fatox.meta.api.GraphicsHandler
 import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.model.RenderBufferData
-import de.fatox.meta.graphics.buffer.MRTFrameBuffer
 import de.fatox.meta.ide.MetaProjectManager
 import de.fatox.meta.ide.ProjectManager
 import de.fatox.meta.injection.MetaInject
@@ -55,10 +55,10 @@ private fun verifyGraphics(samples: Int) {
 		val shader = MetaFullscreenShader(checkNotNull(library.getShaderHandle(library.defaultShaderPath)))
 		pass = RenderBufferHandle(RenderBufferData().apply { hasDepth = true }, shader)
 	}
-	println("Window samples=$samples, first default shader load and compile=$startup, controllers=${Controllers.getControllers().size}")
+	println("Window samples=$samples, first default shader load and compile=$startup")
 	try {
 		for (width in listOf(16, 32)) {
-			val single = MRTFrameBuffer(width, 16, 1, false)
+			val single = FrameBuffer(Pixmap.Format.RGBA8888, width, 16, false)
 			try {
 				val rebuild = measureTime { pass.rebuild(width, 16) }
 				check(pass.width == width && pass.height == 16)
@@ -66,7 +66,7 @@ private fun verifyGraphics(samples: Int) {
 					single.begin()
 					clearRed(frame)
 					single.end()
-					checkPixel(single.getFBO(), width, frame, "single-sample framebuffer")
+					checkPixel(single.framebufferHandle, width, frame, "single-sample framebuffer")
 
 					pass.begin()
 					clearRed(frame)
