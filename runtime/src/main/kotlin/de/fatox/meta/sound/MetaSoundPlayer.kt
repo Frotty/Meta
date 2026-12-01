@@ -123,6 +123,7 @@ class MetaSoundPlayer {
 		val soundHandle = MetaSoundHandle(soundDefinition)
 		soundHandle.soundPos = soundPos
 		soundHandle.updatesPosition = listenerPos != null
+		val sound = soundDefinition.sound
 
 		Gdx.app.postRunnable {
 			// stopSound/stopAllSounds may have run between playSound and this deferred start;
@@ -138,22 +139,22 @@ class MetaSoundPlayer {
 				val mappedPan = soundHandle.calcPan(listenerPos)
 				val pitchRange = soundDefinition.randomPitchRange.coerceAtLeast(0f)
 				val pitch = 1f + MathUtils.random(-pitchRange, pitchRange)
-				val id = if (soundDefinition.isLooping)
-					soundDefinition.sound.loop(mappedVolume, pitch, mappedPan)
+				val id = if (soundHandle.loops)
+					sound.loop(mappedVolume, pitch, mappedPan)
 				else
-					soundDefinition.sound.play(mappedVolume, pitch, mappedPan)
-				soundHandle.setHandleId(id, mappedVolume, mappedPan)
+					sound.play(mappedVolume, pitch, mappedPan)
+				soundHandle.setPlayback(sound, id, mappedVolume, mappedPan)
 				dynamicHandles.add(soundHandle)
 			} else {
 				// Non-positional playback must scale by the definition's own volume too, same as the positional
 				// path's calcVolume() does - otherwise a sound authored quiet (e.g. volume = 0.1) plays at full
 				// master*sound volume whenever it's triggered without a listener position.
 				val globalVolume = soundDefinition.volume * volume
-				val id = if (soundDefinition.isLooping)
-					soundDefinition.sound.loop(globalVolume, 1f, 0f)
+				val id = if (soundHandle.loops)
+					sound.loop(globalVolume, 1f, 0f)
 				else
-					soundDefinition.sound.play(globalVolume, 1f, 0f)
-				soundHandle.setHandleId(id, globalVolume, 0f)
+					sound.play(globalVolume, 1f, 0f)
+				soundHandle.setPlayback(sound, id, globalVolume, 0f)
 			}
 		}
 		handleList.add(soundHandle)
@@ -169,8 +170,8 @@ class MetaSoundPlayer {
 			// Looping handles never expire by time; they are only evicted once explicitly stopped/done.
 			// Time-evicting them would orphan an infinite OpenAL loop that stopAllSounds could no longer reach.
 			if (soundHandle.isDone ||
-				(!soundHandle.definition.isLooping &&
-					TimeUtils.timeSinceMillis(soundHandle.startTime) > soundHandle.definition.durationMs)
+				(!soundHandle.loops &&
+					TimeUtils.timeSinceMillis(soundHandle.startTime) > soundHandle.durationMs)
 			) {
 				// remove if finished
 				handleList.removeIndex(i)

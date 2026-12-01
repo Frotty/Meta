@@ -53,7 +53,13 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 		refreshEntries()
 	}
 	@Suppress("unused")
-	private val filterBinding = fileTypeFilterValue.subscribe { refreshEntries() }
+	private val filterBinding = fileTypeFilterValue.subscribe {
+		val selected = selectedFileValue.peek()
+		if (selected != null && !selected.isDirectory && fileTypeFilterValue.peek()?.accepts(selected) == false) {
+			selectedFileValue.value = null
+		}
+		refreshEntries()
+	}
 
 	init {
 		setDefaultSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
@@ -184,7 +190,7 @@ class MetaFileChooser(val mode: Mode) : MetaWindow(
 		val choice = when {
 			selectionMode == SelectionMode.DIRECTORIES -> selected?.takeIf { it.isDirectory } ?: directory
 			mode == Mode.SAVE && nameField.text.isNotBlank() -> directory.child(nameField.text.trim())
-			else -> selected?.takeIf { !it.isDirectory }
+			else -> selected?.takeIf { it.exists() && !it.isDirectory && fileTypeFilterValue.peek()?.accepts(it) != false }
 		} ?: return
 		fadeOut()
 		listener?.selected(Array.with(choice))

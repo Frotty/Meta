@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -150,6 +151,35 @@ class MetaDataTest {
 	 * a modification time of zero, so any cache entry looked newer and won - `MetaProjectManager.get` went on handing
 	 * out a removed project's metadata instead of reporting it missing.
 	 */
+	@Test
+	fun `a fresh read supersedes a cached value even with the same timestamp`() {
+		withMetaData { metaData, _ ->
+			val key = MetaDataKey<TestSettings>("restored.json")
+			metaData.save(key, TestSettings().apply { difficulty = "old" })
+			val handle = metaData.getCachedHandle(key)
+			val path = handle.file().toPath()
+			val stamp = Files.getLastModifiedTime(path)
+			handle.writeString("{difficulty:new}", false)
+			Files.setLastModifiedTime(path, stamp)
+
+			assertEquals("new", metaData.stored(key)?.difficulty)
+			assertEquals("new", metaData.get(key, TestSettings::class).difficulty)
+		}
+	}
+
+	@Test
+	fun `a restored older file timestamp invalidates the settings cache`() {
+		withMetaData { metaData, _ ->
+			val key = MetaDataKey<TestSettings>("earlier.json")
+			metaData.save(key, TestSettings().apply { difficulty = "new" })
+			val handle = metaData.getCachedHandle(key)
+			val time = handle.lastModified()
+			handle.writeString("{difficulty:restored}", false)
+			Files.setLastModifiedTime(handle.file().toPath(), FileTime.fromMillis(time - 10_000))
+			assertEquals("restored", metaData.get(key, TestSettings::class).difficulty)
+		}
+	}
+
 	@Test
 	fun `a deleted file is not served from the cache`() {
 		withMetaData { metaData, _ ->

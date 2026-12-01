@@ -31,6 +31,45 @@ import org.junit.jupiter.api.io.TempDir
 
 class RenderBufferResolveTest {
 	@Test
+	fun `ending an MRT pass restores the viewport in backbuffer pixels`() {
+		GdxTestEnvironment.ensure()
+		HeadlessGL20.install()
+		val gl = Gdx.gl20
+		val graphics = Gdx.graphics
+		var viewport = emptyList<Int>()
+		val recorder = Proxy.newProxyInstance(GL20::class.java.classLoader, arrayOf(GL20::class.java)) { _, method, args ->
+			if (method.name == "glViewport") viewport = args.map { it as Int }
+			method.invoke(gl, *(args ?: emptyArray()))
+		} as GL20
+		Gdx.graphics = object : Graphics by graphics {
+			override fun getWidth() = 640
+			override fun getHeight() = 360
+			override fun getBackBufferWidth() = 1280
+			override fun getBackBufferHeight() = 720
+		}
+		Gdx.gl20 = recorder
+		Gdx.gl = recorder
+		MetaInject.global(clear = true) { singleton<GraphicsHandler> { NoGraphicsHandler } }
+		try {
+			val framebuffer = MRTFrameBuffer(32, 16, 1, false)
+			try {
+				framebuffer.begin()
+				assertEquals(listOf(0, 0, 32, 16), viewport)
+				framebuffer.end()
+				assertEquals(listOf(0, 0, 1280, 720), viewport)
+				framebuffer.end(1, 2, 24, 12)
+				assertEquals(listOf(1, 2, 24, 12), viewport)
+			} finally {
+				framebuffer.dispose()
+			}
+		} finally {
+			MetaInject.global(clear = true) {}
+			Gdx.graphics = graphics
+			HeadlessGL20.uninstall()
+		}
+	}
+
+	@Test
 	fun `completed passes resolve every color and only configured depth after drawing`(@TempDir directory: Path) {
 		GdxTestEnvironment.ensure()
 		HeadlessGL20.install()

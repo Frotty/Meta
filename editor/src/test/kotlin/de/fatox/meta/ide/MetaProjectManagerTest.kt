@@ -40,10 +40,73 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class MetaProjectManagerTest {
+	@Test
+	fun `an unwritable recent projects directory does not prevent opening a project`(@TempDir directory: Path) {
+		withEditor(directory) { manager, editor ->
+			val root = FileHandle(directory.toFile())
+			root.child("settings").writeString("This path cannot be a directory", false)
+			manager.newProject(root, MetaProjectData("Project"))
+			assertEquals("Project", manager.loadProject(manager.currentProjectRoot)?.name)
+			assertEquals("home@Project", editor.currentTab?.tabTitle)
+		}
+	}
+
+	@Test
+	fun `project file verification agrees with opening by directory or file`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			val projectFile = project.child(MetaProjectData.PROJECT_FILE_NAME)
+			val unrelated = project.child("data.json").apply { writeString("{}", false) }
+			assertFalse(manager.verifyProjectFile(unrelated))
+			assertTrue(manager.verifyProjectFile(project))
+			assertTrue(manager.verifyProjectFile(projectFile))
+			assertEquals("Project", manager.loadProject(projectFile)?.name)
+		}
+	}
+
+	@Test
+	fun `a malformed shader does not prevent opening a project or indexing usable shaders`(@TempDir directory: Path) {
+		withEditor(directory) { manager, editor ->
+			val library = MetaInject.inject<MetaShaderLibrary>()
+			manager.newProject(FileHandle(directory.toFile()), MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			project.child("test.vert").writeString("void main() {}", false)
+			project.child("test.frag").writeString("void main() {}", false)
+			project.child("meta/shaders/broken.msh").writeString("null", false)
+			project.child("meta/shaders/working.msh").writeString(
+				Json().toJson(GLShaderData("Working", "test.vert", "test.frag")), false,
+			)
+
+			assertEquals("Project", manager.loadProject(project)?.name)
+			assertEquals("home@Project", editor.currentTab?.tabTitle)
+			assertEquals(listOf("Default", "Working"), library.getLoadedShaders().map { it.data.name })
+		}
+	}
+
+	@Test
+	fun `a malformed composition does not prevent opening other project files`(@TempDir directory: Path) {
+		withEditor(directory) { manager, editor ->
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			manager.newProject(FileHandle(directory.toFile()), MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			project.child("meta/compositions/broken.mco").writeString("null", false)
+			project.child("meta/compositions/working.mco").writeString(Json().toJson(MetaShaderCompData("working")), false)
+			val brokenScene = project.child("scenes/broken.metascene").apply { writeString("null", false) }
+
+			assertEquals("Project", manager.loadProject(project)?.name)
+			assertEquals(listOf("working"), composer.compositions.map { it.data.name })
+			MetaSceneManager().loadScene(brokenScene)
+			assertEquals("home@Project", editor.currentTab?.tabTitle)
+		}
+	}
+
 	@Test
 	fun `saving a project preserves the loaded root after the folder is renamed`(@TempDir directory: Path) {
 		withEditor(directory) { manager, _ ->

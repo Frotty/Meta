@@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.IntMap
 import com.badlogic.gdx.utils.SnapshotArray
 import de.fatox.meta.api.MetaInputProcessor
+import de.fatox.meta.api.extensions.forEachEntryReentrant
 
 class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaInputDevices()) : MetaInputProcessor {
 	private val globalKeyListeners = IntMap<SnapshotArray<KeyListener>>()
@@ -59,6 +60,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 	}
 
 	override fun changeScreen() {
+		screenKeyListeners.forEachEntryReentrant { _, listeners -> listeners.dispatchAll { it.cancelRepeat() } }
 		screenKeyListeners.clear()
 		screenProcessors.clear()
 		screenScrollListeners.clear()
@@ -80,7 +82,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		addKeyListener(globalKeyListeners, keycode, millisRequired, keyListener)
 
 	override fun removeGlobalKeyListener(keycode: Int, keyListener: KeyListener): Boolean =
-		globalKeyListeners[keycode]?.removeValue(keyListener, true) ?: false
+		removeKeyListener(globalKeyListeners, keycode, keyListener)
 
 	override fun addScreenKeyListener(keycode: Int, millisRequired: Long, keyListener: KeyListener): KeyListener =
 		addKeyListener(screenKeyListeners, keycode, millisRequired, keyListener)
@@ -98,7 +100,19 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 	}
 
 	override fun removeScreenKeyListener(keycode: Int, keyListener: KeyListener): Boolean =
-		screenKeyListeners[keycode]?.removeValue(keyListener, true) ?: false
+		removeKeyListener(screenKeyListeners, keycode, keyListener)
+
+	private fun removeKeyListener(
+		listeners: IntMap<SnapshotArray<KeyListener>>,
+		keycode: Int,
+		keyListener: KeyListener,
+	): Boolean {
+		val registered = listeners[keycode] ?: return false
+		if (!registered.removeValue(keyListener, true)) return false
+		keyListener.cancelRepeat()
+		if (registered.isEmpty) listeners.remove(keycode)
+		return true
+	}
 
 	override fun addGlobalScrollListener(scrollListener: ScrollListener): ScrollListener =
 		scrollListener.also { globalScrollListeners.add(it) }
@@ -158,17 +172,26 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 		val exclusiveProcessor = exclusiveProcessor
 		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
+			cancelKeyRepeats(keycode)
 			exclusiveProcessor.keyUp(keycode)
 			return false
 		}
 		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
 			transientUiInput?.invoke(keycode, false, controllerPlayer != null) == true
-		) return true
+		) {
+			cancelKeyRepeats(keycode)
+			return true
+		}
 		screenKeyListeners[keycode]?.dispatchAll { it.onUp() }
 		globalKeyListeners[keycode]?.dispatchAll { it.onUp() }
 		globalProcessors.dispatchAll { it.keyUp(keycode) }
 		screenProcessors.dispatchAll { it.keyUp(keycode) }
 		return false
+	}
+
+	private fun cancelKeyRepeats(keycode: Int) {
+		screenKeyListeners[keycode]?.dispatchAll { it.cancelRepeat() }
+		globalKeyListeners[keycode]?.dispatchAll { it.cancelRepeat() }
 	}
 
 	override fun keyTyped(character: Char): Boolean {

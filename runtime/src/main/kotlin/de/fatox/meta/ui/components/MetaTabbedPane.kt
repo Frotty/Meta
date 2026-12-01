@@ -2,6 +2,7 @@ package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.utils.Array
+import com.badlogic.gdx.utils.SnapshotArray
 import de.fatox.meta.api.extensions.onClick
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
@@ -21,10 +22,11 @@ class MetaTabbedPane {
 	val activeMetaTabValue: Signal<MetaTab?> = signal(null)
 	val activeMetaTab: MetaTab? get() = activeMetaTabValue.peek()
 	private val buttons = Array<TabButton>()
-	private val listeners = Array<MetaTabbedPaneAdapter>()
+	private val listeners = SnapshotArray.with<MetaTabbedPaneAdapter>()
 
 	fun add(tab: MetaTab) {
 		if (tabs.contains(tab, true)) return
+		require(tab.tabPane == null) { "Tab '${tab.tabTitle}' already belongs to a tab pane" }
 		tabs.add(tab)
 		tab.tabPane = this
 		val button = TabButton(tab.tabTitle).onClick { switchTab(tab) }
@@ -43,10 +45,13 @@ class MetaTabbedPane {
 		val wasActive = activeMetaTab === tab
 		tabs.removeIndex(index)
 		buttons.removeIndex(index)
-		tab.tabPane = null
-		tab.dispose()
-		rebuild()
-		if (wasActive) applySwitch(if (tabs.size == 0) null else tabs[(index.coerceAtMost(tabs.size - 1))])
+		try {
+			rebuild()
+			if (wasActive) applySwitch(if (tabs.isEmpty) null else tabs[index.coerceAtMost(tabs.size - 1)])
+		} finally {
+			tab.tabPane = null
+			tab.dispose()
+		}
 		return true
 	}
 
@@ -65,17 +70,28 @@ class MetaTabbedPane {
 
 	private fun applySwitch(tab: MetaTab?) {
 		if (activeMetaTab === tab) return
-		activeMetaTabValue.value = tab
 		for (i in 0 until buttons.size) buttons[i].active = tabs[i] === tab
-		if (tab != null) for (i in 0 until listeners.size) listeners[i].switchedMetaTab(tab)
+		activeMetaTabValue.value = tab
+		if (tab == null || activeMetaTab !== tab) return
+		val snapshot = listeners.begin()
+		val count = listeners.size
+		try {
+			for (index in 0 until count) {
+				if (activeMetaTab !== tab) break
+				snapshot[index].switchedMetaTab(tab)
+			}
+		} finally {
+			listeners.end()
+		}
 	}
 
 	private fun rebuild() {
 		layout.clearChildren()
 		for (i in 0 until tabs.size) {
+			val tab = tabs[i]
 			layout.addItem(buttons[i], basisHeight = TAB_HEIGHT, minWidth = TAB_MIN_WIDTH, minHeight = TAB_HEIGHT)
-			if (tabs[i].isCloseableByUser) {
-				layout.addItem(MetaImageButton("ri-close-line", 14).onClick { remove(tabs[i]) },
+			if (tab.isCloseableByUser) {
+				layout.addItem(MetaImageButton("ri-close-line", 14).onClick { remove(tab) },
 					basisWidth = CLOSE_SIZE, basisHeight = CLOSE_SIZE, shrink = 0f)
 			}
 		}

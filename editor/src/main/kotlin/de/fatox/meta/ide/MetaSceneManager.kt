@@ -40,7 +40,7 @@ class MetaSceneManager : SceneManager {
 	override fun loadScene(projectFile: FileHandle) {
 		if (metaEditorUI.tryFocusScene(projectFile)) return
 		val metaSceneData = try {
-			json.fromJson(MetaSceneData::class.java, projectFile.readString())
+			json.fromJson(MetaSceneData::class.java, projectFile.readString()) ?: error("Invalid scene metadata")
 		} catch (e: Exception) {
 			uiManager.showToast("Failed to load scene: ${e.message}")
 			return

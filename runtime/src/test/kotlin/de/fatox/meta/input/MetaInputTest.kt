@@ -1,6 +1,7 @@
 package de.fatox.meta.input
 
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.InputListener
@@ -10,6 +11,8 @@ import de.fatox.meta.test.toastStage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 
 class MetaInputTest {
 	private lateinit var input: MetaInput
@@ -39,6 +42,49 @@ class MetaInputTest {
 			assertEquals(listOf(true), releases)
 		} finally {
 			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `screen changes and listener removal cancel pending key repeats`() {
+		val events = ArrayList<String>()
+		val screen = listener("screen", events)
+		val global = listener("global", events)
+		input.addScreenKeyListener(Input.Keys.A, 60_000L, screen)
+		input.addGlobalKeyListener(Input.Keys.B, 60_000L, global)
+		input.keyDown(Input.Keys.A)
+		input.keyDown(Input.Keys.B)
+		val screenTimer = assertNotNull(screen.task)
+		val globalTimer = assertNotNull(global.task)
+		try {
+			input.changeScreen()
+			input.removeGlobalKeyListener(Input.Keys.B, global)
+			assertFalse(screenTimer.isScheduled)
+			assertFalse(globalTimer.isScheduled)
+			screenTimer.run() // The timer may already have copied a pending invocation to the render thread.
+			globalTimer.run()
+			assertEquals(emptyList(), events)
+		} finally {
+			screenTimer.cancel()
+			globalTimer.cancel()
+		}
+	}
+
+	@Test
+	fun `a key released inside an exclusive grab stops repeating`() {
+		val events = ArrayList<String>()
+		val listener = listener("repeat", events)
+		input.addScreenKeyListener(Input.Keys.A, 60_000L, listener)
+		input.keyDown(Input.Keys.A)
+		val pending = assertNotNull(listener.task)
+		try {
+			input.pushExclusiveProcessor(InputAdapter())
+			input.keyUp(Input.Keys.A)
+			assertFalse(pending.isScheduled)
+			listener.resetDelay()
+			assertFalse(pending.isScheduled)
+		} finally {
+			pending.cancel()
 		}
 	}
 

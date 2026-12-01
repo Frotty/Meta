@@ -483,12 +483,12 @@ class MetaData(root: FileHandle? = null) {
 			jsonCache.get(cacheId)?.let { entry ->
 				// Both sides of this comparison are now the file's own modification time. Comparing it against a
 				// wall-clock reading taken when the entry was created made the answer depend on two different clocks.
-				if (entry.created >= storedAt) {
+				if (entry.created == storedAt) {
 					log.trace { "Cache hit: $key" }
 					@Suppress("UNCHECKED_CAST")
 					return StoredValue.Present(entry.obj as T)
 				}
-				log.debug { "File is newer than the cached value, reloading: $key" }
+				log.debug { "File timestamp differs from cached value, reloading: $key" }
 			}
 		}
 
@@ -508,7 +508,7 @@ class MetaData(root: FileHandle? = null) {
 		return try {
 			val loaded = json.fromJson(type.java, String(bytes, Charsets.UTF_8))
 				?: throw IllegalStateException("Deserialized to null")
-			if (cached) jsonCache.put(cacheId, CacheObj(loaded, storedAt))
+			if (cached) jsonCache.put(cacheId, CacheObj(loaded, storedAt)) else jsonCache.remove(cacheId)
 			unreadable.remove(cacheId)
 			StoredValue.Present(loaded)
 		} catch (failure: RuntimeException) {

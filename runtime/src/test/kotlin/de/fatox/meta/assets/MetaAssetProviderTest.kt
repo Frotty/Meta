@@ -10,6 +10,9 @@ import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.PixmapIO
 import com.badlogic.gdx.graphics.g2d.TextureAtlas
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.graphics.g3d.Material
+import com.badlogic.gdx.graphics.g3d.Model
 import com.badlogic.gdx.utils.GdxRuntimeException
 import de.fatox.meta.assets.xpk.XpkProfile
 import de.fatox.meta.assets.xpk.XpkWriter
@@ -22,8 +25,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.system.measureTimeMillis
 
@@ -31,7 +36,7 @@ class MetaAssetProviderTest {
 	/**
 	 * A loose file and a packed entry naming the same asset must be reported, not silently ranked.
 	 *
-	 * `cacheFile` already refuses an overlap between loose files and v1 archives. Resolving loose-versus-v2 with an
+	 * Registration already refuses an overlap between loose files and v1 archives. Resolving loose-versus-v2 with an
 	 * `?:` instead would have made one lookup path loud and another quiet about the same mistake, so a stale pack
 	 * could serve different bytes depending on which route reached it.
 	 */
@@ -81,6 +86,46 @@ class MetaAssetProviderTest {
 	}
 
 	@Test
+	fun `a rejected loose folder publishes none of its files`(@TempDir directory: File) {
+		val root = FileHandle(directory)
+		val original = root.child("original").apply { mkdirs() }
+		original.child("shared.bin").writeBytes(byteArrayOf(1), false)
+		val incoming = root.child("incoming").apply { mkdirs() }
+		val extra = incoming.child("extra.bin").apply { writeBytes(byteArrayOf(2), false) }
+		val shared = incoming.child("shared.bin").apply { writeBytes(byteArrayOf(3), false) }
+		val ordered = object : FileHandle(incoming.file()) {
+			override fun list(): kotlin.Array<FileHandle> = arrayOf(extra, shared)
+		}
+		val provider = MetaAssetProvider()
+		try {
+			assertTrue(provider.loadRawAssetsFromFolder(original))
+			assertFailsWith<GdxRuntimeException> { provider.loadRawAssetsFromFolder(ordered) }
+			assertFalse(provider.getResource("extra.bin", FileHandle::class.java).exists())
+			assertEquals(1, provider.getResource("shared.bin", FileHandle::class.java).readBytes().single().toInt())
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `indexing the same pack twice does not introduce an overlap`() {
+		val root = FileHandle.tempDirectory("meta-repeat-pack")
+		val profile = XpkProfile.of(ByteArray(32) { 1 }, ByteArray(32) { 2 }, 42, 0x5EEDL)
+		root.child("content.xpk").writeBytes(XpkWriter(profile).add("data/value.bin", byteArrayOf(42)).build(), false)
+		MetaInject.global { singleton(profile) }
+		val provider = MetaAssetProvider()
+		try {
+			assertTrue(provider.loadPackedAssetsFromFolder(root))
+			assertTrue(provider.loadPackedAssetsFromFolder(root))
+			assertEquals(42, provider.getResource("data/value.bin", FileHandle::class.java).readBytes().single().toInt())
+		} finally {
+			provider.dispose()
+			MetaInject.global(clear = true) {}
+			root.deleteDirectory()
+		}
+	}
+
+	@Test
 	fun `texture atlas dependency discovery uses an asynchronous loader`() {
 		assertTrue(
 			AsynchronousAssetLoader::class.java.isAssignableFrom(MetaTextureAtlasLoader::class.java),
@@ -116,7 +161,7 @@ class MetaAssetProviderTest {
 				  index: 1
 				BB
 				  bounds: 2, 0, 1, 1
-				  index: 0
+				  index: 1
 				""".trimIndent(), false,
 			)
 			provider.loadRawAssetsFromFolder(root)
@@ -126,10 +171,49 @@ class MetaAssetProviderTest {
 			assertEquals("BB", (provider.loadAnimationFrames("BB", 1).first() as TextureAtlas.AtlasRegion).name)
 			assertEquals(2, provider.loadAnimationFrames("Aa", 10).size)
 			assertEquals(2, provider.loadAnimationFrames("Aa").size)
+			assertEquals(0, (provider.getResource("Aa", TextureRegion::class.java, 0) as TextureAtlas.AtlasRegion).index)
+			assertEquals(1, (provider.getResource("Aa", TextureRegion::class.java, 1) as TextureAtlas.AtlasRegion).index)
+			assertFailsWith<GdxRuntimeException> { provider.getResource("BB", TextureRegion::class.java, 0) }
 		} finally {
 			provider.dispose()
 			root.deleteDirectory()
 			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `a failed asset does not keep the queue busy after the remaining assets load`() {
+		val provider = MetaAssetProvider()
+		val manager = assetManagerOf(provider)
+		manager.setLoader(ImmediateAsset::class.java, ImmediateAssetLoader(provider.MetaFileHandleResolver()))
+		try {
+			provider.load("broken.asset", ImmediateAsset::class.java)
+			provider.load("good.asset", ImmediateAsset::class.java)
+			assertFailsWith<GdxRuntimeException> { provider.update(1_000) }
+			assertTrue(provider.update(1_000))
+			assertTrue(provider.update(0))
+			assertTrue(provider.isLoaded("good.asset", ImmediateAsset::class.java))
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a model without a diffuse texture still finishes loading`() {
+		val provider = MetaAssetProvider()
+		val manager = assetManagerOf(provider)
+		val resolver = provider.MetaFileHandleResolver()
+		manager.setLoader(Model::class.java, object : SynchronousAssetLoader<Model, AssetLoaderParameters<Model>>(resolver) {
+			override fun getDependencies(fileName: String, file: FileHandle, parameter: AssetLoaderParameters<Model>?) = null
+			override fun load(manager: AssetManager, fileName: String, file: FileHandle, parameter: AssetLoaderParameters<Model>?): Model =
+				Model().apply { materials.add(Material()) }
+		})
+		try {
+			provider.load("untextured.model", Model::class.java)
+			assertTrue(provider.update(1_000))
+			assertEquals(1, provider.getResource("untextured.model", Model::class.java).materials.size)
+		} finally {
+			provider.dispose()
 		}
 	}
 
@@ -246,7 +330,10 @@ class MetaAssetProviderTest {
 			fileName: String,
 			file: FileHandle,
 			parameter: AssetLoaderParameters<ImmediateAsset>?,
-		): ImmediateAsset = ImmediateAsset()
+		): ImmediateAsset {
+			check(fileName != "broken.asset") { "Fixture asset failed to load" }
+			return ImmediateAsset()
+		}
 	}
 
 	private class BlockedAssetLoader(

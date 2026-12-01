@@ -3,6 +3,7 @@ package de.fatox.meta.shader
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
+import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.graphics.GLShaderHandle
 import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.model.MetaShaderCompData
@@ -16,6 +17,7 @@ import de.fatox.meta.reactive.intSignal
 
 const val META_COMP_SUFFIX = ".mco"
 const val META_COMP_PATH = "meta/compositions/"
+private val log = MetaLoggerFactory.logger {}
 
 class MetaShaderComposer {
 	private val projectManager: ProjectManager by lazyInject()
@@ -49,8 +51,15 @@ class MetaShaderComposer {
 		if (!projectManager.hasCurrentProject) return
 		val compositionFiles = projectManager.currentProjectRoot.child(META_COMP_PATH)
 			.list { pathname -> pathname.name.endsWith(META_COMP_SUFFIX) }
-		val loaded = compositionFiles.map { file ->
-			ShaderComposition(file, json.fromJson(MetaShaderCompData::class.java, file.readString()))
+		val loaded = ArrayList<ShaderComposition>(compositionFiles.size)
+		for (index in compositionFiles.indices) {
+			val file = compositionFiles[index]
+			try {
+				val data = json.fromJson(MetaShaderCompData::class.java, file.readString()) ?: error("Invalid composition metadata")
+				loaded.add(ShaderComposition(file, data))
+			} catch (failure: RuntimeException) {
+				log.warn("Could not load shader composition ${file.path()}", failure)
+			}
 		}
 		batch {
 			for (index in 0 until compositions.size) {

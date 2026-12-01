@@ -129,6 +129,7 @@ class MetaMusicPlayer : Disposable {
 	}
 
 	fun playMusic(musicPath: String, now: Boolean = false) {
+		if (!musicEnabled) return
 		val music = getMusic(musicPath)
 		if (now) {
 			currentMusic.stop()
@@ -141,6 +142,7 @@ class MetaMusicPlayer : Disposable {
 	}
 
 	private fun startMusic(music: Music) {
+		nextMusic = UninitializedMusic
 		currentMusic = music
 		trackGain = startGain
 		applyMusicGain()
