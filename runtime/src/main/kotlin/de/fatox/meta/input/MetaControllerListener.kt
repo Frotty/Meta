@@ -11,7 +11,7 @@ import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.debug
 import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.extensions.forEachIntReentrant
-import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.injection.MetaInject.Companion.inject
 
 private val log = MetaLoggerFactory.logger {}
 
@@ -26,9 +26,15 @@ private val log = MetaLoggerFactory.logger {}
 object MetaControllerListener : ControllerListener {
 	/** Where translated controller events go. */
 	var metaInput: MetaInputProcessor? = null
+		set(value) {
+			if (field === value) return
+			field = value
+			uiBindings = null
+			uiProfiles = null
+		}
 
-	private val uiBindings: MetaUiInputBindings by lazyInject()
-	private val uiProfiles: MetaUiInputProfiles by lazyInject()
+	private var uiBindings: MetaUiInputBindings? = null
+	private var uiProfiles: MetaUiInputProfiles? = null
 	private val playerAssignments = ObjectMap<Controller, MetaPlayer>()
 	private val axisStates = ObjectMap<Controller, AxisState>()
 	// Retain the key chosen on press so rebinding a held button cannot redirect its release.
@@ -274,8 +280,11 @@ object MetaControllerListener : ControllerListener {
 		return held
 	}
 
-	private fun bindingsFor(player: MetaPlayer): MetaUiInputBindings =
-		if (player == MetaPlayer.ONE) uiBindings else uiProfiles[player]
+	private fun bindingsFor(player: MetaPlayer): MetaUiInputBindings {
+		if (player == MetaPlayer.ONE) return uiBindings ?: inject<MetaUiInputBindings>().also { uiBindings = it }
+		val profiles = uiProfiles ?: inject<MetaUiInputProfiles>().also { uiProfiles = it }
+		return profiles[player]
+	}
 
 	private fun keyFor(controller: Controller, buttonCode: Int): Int {
 		val player = playerOf(controller)

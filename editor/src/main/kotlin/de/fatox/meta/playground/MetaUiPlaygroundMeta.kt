@@ -50,6 +50,7 @@ class MetaUiPlaygroundMeta(
 		registerSingleton { SelectionPlaygroundWindow() }
 		registerSingleton { ColorPickerPlaygroundWindow() }
 		registerSingleton { CollectionsPlaygroundWindow() }
+		registerSingleton { CouchMenuPlaygroundWindow() }
 		registerSingleton { MetaColorPicker(isAllowAlphaEdit = true) }
 	}
 

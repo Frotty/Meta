@@ -171,6 +171,9 @@ class MetaUiPlaygroundScreen(
 				uiManager.showWindow<ColorPickerPlaygroundWindow>().openColorPicker()
 			})
 			addItem(action("Lists & scrolling", "ri-list-check-2") { uiManager.showWindow<CollectionsPlaygroundWindow>() })
+			addItem(action("Couch menu rows", "ri-gamepad-line") {
+				uiManager.showWindow<CouchMenuPlaygroundWindow>().focusMenu()
+			})
 		})
 
 		addMenu(MetaMenu("Help").apply {
@@ -269,7 +272,8 @@ class MetaUiPlaygroundScreen(
 				is ControlsPlaygroundWindow,
 				is SelectionPlaygroundWindow,
 				is ColorPickerPlaygroundWindow,
-				is CollectionsPlaygroundWindow -> uiManager.closeWindow(window)
+				is CollectionsPlaygroundWindow,
+				is CouchMenuPlaygroundWindow -> uiManager.closeWindow(window)
 			}
 		}
 	}

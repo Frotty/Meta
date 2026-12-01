@@ -50,6 +50,18 @@ tasks.register('runMetaUiPlayground', JavaExec) {
 	}
 }
 
+tasks.register('verifyEditorGraphics', JavaExec) {
+	group = 'verification'
+	description = 'Checks the bundled editor shader and reads back resized framebuffers in a hidden desktop window.'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'de.fatox.meta.desktop.EditorGraphicsSmokeKt'
+	workingDir = rootProject.file('assets').path
+	jvmArgs rootProject.ext.metaJava25JvmArgs
+	if (OperatingSystem.current() == OperatingSystem.MAC_OS) {
+		jvmArgs += "-XstartOnFirstThread"
+	}
+}
+
 jar {
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE // allow duplicates
 	archiveBaseName.set('MetaEditor')

@@ -229,6 +229,12 @@ To inspect the current window chrome, docking, and controls, launch the playgrou
 .\gradlew.bat :editor-desktop:runMetaUiPlayground
 ```
 
+Run `.\gradlew.bat :editor-desktop:verifyEditorGraphics` on a desktop with OpenGL to check the
+bundled editor shader and read back rendered pixels before and after a framebuffer resize. The
+fixture uses hidden windows with zero and four backbuffer samples and prints shader compilation
+and resize timings. The runtime and editor unit tests cover render order, attachment combinations,
+and shader discovery without a graphics driver.
+
 For UI changes, add geometry or behavior coverage using the runtime's test fixtures. Downstream Gradle builds
 can use them with `testImplementation testFixtures("com.github.Frotty.Meta:runtime:<commit>")`. The fixture
 includes the headless backend and its desktop natives.

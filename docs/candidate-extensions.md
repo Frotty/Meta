@@ -35,6 +35,15 @@ BabSky's is a `SolidRect` in the game's accent colour, tinted from three states
 (focused-and-enabled, focused-and-disabled, neither). A Meta version probably
 wants that as a skin role.
 
+**Playground prototype:** Open **Window → Couch menu rows** in the UI playground to try a
+skin-backed focus marker with 32- and 48-unit text and independent row heights. The marker follows
+`UiControlHelper.focusedActor` and reserves its layout space even when hidden.
+
+Keep the prototype in the playground. BabSky's marker shows the transient menu cursor and its
+row sizing follows the viewport. OxRox's `SidebarDestination` marker shows the current route
+independently of focus, and its compact icon rows already use Meta buttons. Revisit a runtime widget
+when a second game needs the same focus and sizing behavior as BabSky.
+
 ## 2. Custom focus rendering in headless tests
 
 **What happened:** `MetaFocus.assign` calls `setMetaFocused` only when
