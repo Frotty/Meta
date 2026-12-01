@@ -511,6 +511,101 @@ internal class UiControlHelperTest {
 	}
 
 	@Test
+	fun `a backdrop dialog rejects background focus and restores the current screen target`() {
+		val screen = testRoot()
+		val previous = button(0f, 160f)
+		val refreshed = button(0f, 120f)
+		screen.addActor(previous)
+		screen.addActor(refreshed)
+		stage.addActor(screen)
+		helper.focusFirstIn(screen, previous)
+
+		val dialog = testRoot()
+		val action = button(0f, 60f)
+		dialog.addActor(action)
+		stage.addActor(dialog)
+		helper.setModalFocus(dialog, screen)
+		helper.focusFirstIn(dialog, action)
+		assertNull(helper.focusFirstIn(screen, refreshed))
+		helper.selectedActor = refreshed
+		input.keyDown(Input.Keys.UP)
+		input.keyUp(Input.Keys.UP)
+		assertSame(action, renderer.currentFocusedActor)
+
+		helper.setModalFocus(null, screen)
+		dialog.remove()
+		helper.clearFocusIfInside(dialog)
+		assertSame(refreshed, renderer.currentFocusedActor)
+		input.keyDown(Input.Keys.UP)
+		input.keyUp(Input.Keys.UP)
+		assertSame(previous, renderer.currentFocusedActor)
+	}
+
+	@Test
+	fun `a background focus request during a modal restores its new navigation scope`() {
+		val screen = testRoot()
+		val previousRoute = testRoot()
+		val previousAction = button(0f, 160f)
+		previousRoute.addActor(previousAction)
+		screen.addActor(previousRoute)
+		val nextRoute = testRoot()
+		val nextAction = button(0f, 120f)
+		val nextActionBelow = button(0f, 90f)
+		nextRoute.addActor(nextAction)
+		nextRoute.addActor(nextActionBelow)
+		screen.addActor(nextRoute)
+		stage.addActor(screen)
+		helper.focusFirstIn(previousRoute)
+
+		val dialog = testRoot()
+		val dialogAction = button(0f, 60f)
+		dialog.addActor(dialogAction)
+		stage.addActor(dialog)
+		helper.setModalFocus(dialog, screen)
+		helper.focusFirstIn(dialog)
+		assertNull(helper.focusFirstIn(nextRoute, nextAction))
+		assertSame(dialogAction, renderer.currentFocusedActor)
+
+		helper.setModalFocus(null, screen)
+		dialog.remove()
+		assertSame(nextAction, renderer.currentFocusedActor)
+		input.keyDown(Input.Keys.UP)
+		input.keyUp(Input.Keys.UP)
+		assertSame(nextAction, renderer.currentFocusedActor)
+		input.keyDown(Input.Keys.DOWN)
+		input.keyUp(Input.Keys.DOWN)
+		assertSame(nextActionBelow, renderer.currentFocusedActor)
+	}
+
+	@Test
+	fun `closing nested backdrop dialogs restores the surviving dialog then a screen fallback`() {
+		val screen = testRoot()
+		val old = button(0f, 180f)
+		val fallback = button(0f, 120f)
+		screen.addActor(old)
+		screen.addActor(fallback)
+		stage.addActor(screen)
+		helper.selectedActor = old
+		val parentDialog = testRoot()
+		val parentAction = button(0f, 60f)
+		parentDialog.addActor(parentAction)
+		stage.addActor(parentDialog)
+		helper.setModalFocus(parentDialog, screen)
+		helper.focusFirstIn(parentDialog)
+		val childDialog = testRoot()
+		childDialog.addActor(button(0f, 30f))
+		stage.addActor(childDialog)
+		helper.setModalFocus(childDialog, screen)
+		helper.focusFirstIn(childDialog)
+		old.remove()
+		helper.setModalFocus(parentDialog, screen)
+		helper.focusFirstIn(parentDialog)
+		assertSame(parentAction, renderer.currentFocusedActor)
+		helper.setModalFocus(null, screen)
+		assertSame(fallback, renderer.currentFocusedActor)
+	}
+
+	@Test
 	fun `manual navigation keeps legacy parent lineage search outside scoped roots`() {
 		val root = testRoot()
 		val nestedGroup = testRoot()
