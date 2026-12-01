@@ -20,8 +20,11 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	// Internal state
 	private var handleId: Long = -1L
 	private var playbackSound: Sound? = null
+	private var playbackStartedAt = 0L
 	internal val loops = definition.isLooping
-	internal val durationMs = definition.durationMs
+	private val durationMs = definition.durationMs
+	internal val playbackElapsed: Boolean
+		get() = !loops && playbackStartedAt != 0L && TimeUtils.timeSinceMillis(playbackStartedAt) >= durationMs
 
 	// Current volume/pan (will update gradually).
 	private var currentVolume = 0f
@@ -132,11 +135,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			currentPan = currentPan.dlerp(targetPan, 0.5f, delta)
 
 			// If the sound is non-looping, check if it should be done by time.
-			if (!loops &&
-				TimeUtils.timeSinceMillis(startTime) >= durationMs
-			) {
-				beginFadeOut() // or setDone() if you prefer an immediate stop
-			}
+			if (playbackElapsed) beginFadeOut()
 		} else {
 			// We're fading out
 			currentVolume = currentVolume.dlerp(0f, 0.5f, delta)
@@ -185,6 +184,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			return
 		}
 		playbackSound = sound
+		playbackStartedAt = TimeUtils.millis()
 		this.handleId = handleId
 		// Preserve the volume used to start playback. Resetting to base volume here made distant sounds surge toward
 		// full loudness on their first dynamic update.

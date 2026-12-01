@@ -131,6 +131,23 @@ internal class MetaSoundSourceTest {
 	}
 
 	@Test
+	fun `a deferred one shot remains stoppable after waiting longer than its duration`() {
+		val posted = ArrayDeque<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.addLast(it) }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition().apply { minimumPauseMs = 0f }
+		val first = assertNotNull(player.playSound(definition))
+		MetaSoundHandle::class.java.getDeclaredField("startTime").apply {
+			isAccessible = true
+			setLong(first, first.startTime - definition.durationMs - 1)
+		}
+		assertNotNull(player.playSound(definition)) // Triggers pruning before either posted playback can run.
+		player.stopAllSounds()
+		while (posted.isNotEmpty()) posted.removeFirst().run()
+		assertEquals(0, audio.sound.playCalls)
+	}
+
+	@Test
 	fun `stopping a global loop releases playback and its instance slot`() {
 		val player = MetaSoundPlayer()
 		val definition = recordingDefinition(maxInstances = 1).apply {

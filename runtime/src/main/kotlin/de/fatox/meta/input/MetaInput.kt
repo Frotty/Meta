@@ -151,8 +151,8 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
 			transientUiInput?.invoke(keycode, true, controllerPlayer != null) == true
 		) return true
-		screenKeyListeners[keycode]?.dispatchAll { it.onDown() }
-		globalKeyListeners[keycode]?.dispatchAll { it.onDown() }
+		dispatchKeyListeners(screenKeyListeners, keycode, down = true)
+		dispatchKeyListeners(globalKeyListeners, keycode, down = true)
 		globalProcessors.dispatchAll { it.keyDown(keycode) }
 		screenProcessors.dispatchAll { it.keyDown(keycode) }
 		return false
@@ -182,11 +182,29 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 			cancelKeyRepeats(keycode)
 			return true
 		}
-		screenKeyListeners[keycode]?.dispatchAll { it.onUp() }
-		globalKeyListeners[keycode]?.dispatchAll { it.onUp() }
+		dispatchKeyListeners(screenKeyListeners, keycode, down = false)
+		dispatchKeyListeners(globalKeyListeners, keycode, down = false)
 		globalProcessors.dispatchAll { it.keyUp(keycode) }
 		screenProcessors.dispatchAll { it.keyUp(keycode) }
 		return false
+	}
+
+	private fun dispatchKeyListeners(listeners: IntMap<SnapshotArray<KeyListener>>, keycode: Int, down: Boolean) {
+		val registered = listeners[keycode] ?: return
+		fun isRegistered(listener: KeyListener) = listeners[keycode] === registered && registered.contains(listener, true)
+		registered.dispatchAll { listener ->
+			// Setup and teardown can occur inside an earlier callback from the same dispatch snapshot.
+			if (!isRegistered(listener)) return@dispatchAll
+			if (down) {
+				try {
+					listener.onDown()
+				} finally {
+					if (listener.task != null && !isRegistered(listener)) listener.cancelRepeat()
+				}
+			} else {
+				listener.onUp()
+			}
+		}
 	}
 
 	private fun cancelKeyRepeats(keycode: Int) {

@@ -167,12 +167,8 @@ class MetaSoundPlayer {
 	private fun cleanupHandles(handleList: Array<MetaSoundHandle>) {
 		for (i in handleList.size - 1 downTo 0) {
 			val soundHandle = handleList[i]
-			// Looping handles never expire by time; they are only evicted once explicitly stopped/done.
-			// Time-evicting them would orphan an infinite OpenAL loop that stopAllSounds could no longer reach.
-			if (soundHandle.isDone ||
-				(!soundHandle.loops &&
-					TimeUtils.timeSinceMillis(soundHandle.startTime) > soundHandle.durationMs)
-			) {
+			// Keep pending starts and loops reachable by stopAllSounds.
+			if (soundHandle.isDone || soundHandle.playbackElapsed) {
 				// remove if finished
 				handleList.removeIndex(i)
 			}
