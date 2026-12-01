@@ -164,12 +164,23 @@ abstract class Meta(
 	}
 
 	override fun dispose() {
-		// Before the services background work might still be holding: a job that wakes up after its asset provider
-		// is gone would fail in a way nobody can act on.
-		MetaJobs.shutdown()
-		uiManager.dispose()
-		assetProvider.dispose()
-		MetaThreads.releaseMainThread()
+		var firstFailure: Throwable? = null
+		fun cleanup(action: () -> Unit) {
+			try {
+				action()
+			} catch (failure: Throwable) {
+				val previous = firstFailure
+				if (previous == null) firstFailure = failure
+				else if (failure !== previous) previous.addSuppressed(failure)
+			}
+		}
+		// Hide the active screen while it can still release its bindings, input and scoped jobs.
+		cleanup { super.dispose() }
+		cleanup { MetaJobs.shutdown() }
+		cleanup { uiManager.dispose() }
+		cleanup { assetProvider.dispose() }
+		cleanup { MetaThreads.releaseMainThread() }
+		firstFailure?.let { throw it }
 	}
 
 	@Suppress("unused")

@@ -1,5 +1,6 @@
 package de.fatox.meta.ui.dialogs
 
+import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Align
 import de.fatox.meta.api.model.GLShaderData
 import de.fatox.meta.ide.ProjectManager
@@ -23,6 +24,7 @@ class ShaderWizardDialog : MetaDialog("Shader Wizard", true) {
 	private val shaderNameTF: MetaValidTextField = MetaValidTextField("Shader name:", statusLabel)
 	private lateinit var vertexSelect: AssetSelectButton
 	private lateinit var fragmentSelect: AssetSelectButton
+	private var sourceProject: FileHandle? = null
 
 	private fun setupTable() {
 		val visTable = MetaTable()
@@ -66,8 +68,20 @@ class ShaderWizardDialog : MetaDialog("Shader Wizard", true) {
 
 	override fun onShown() {
 		super.onShown()
+		val root = projectManager.currentProjectRoot
+		if (sourceProject != root) {
+			sourceProject = root
+			vertexSelect.clearSelection()
+			fragmentSelect.clearSelection()
+		}
 		reactiveScope.bindDisabled(createBtn) {
 			!shaderNameTF.textField.inputValidValue() || !vertexSelect.hasFile() || !fragmentSelect.hasFile()
 		}
+	}
+
+	override fun onHidden() {
+		vertexSelect.cancelSelection()
+		fragmentSelect.cancelSelection()
+		super.onHidden()
 	}
 }

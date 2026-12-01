@@ -8,6 +8,7 @@ import de.fatox.meta.api.model.AssetDiscovererData
 import de.fatox.meta.api.ui.metaGet
 import de.fatox.meta.ide.AssetDiscoverer
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.ui.FolderListAdapter
 import de.fatox.meta.ui.components.MetaIconTextButton
 import de.fatox.meta.ui.components.MetaListView
@@ -131,10 +132,15 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 	}
 
 	fun enableSelectionMode(selectListener: SelectListener) {
-		val currentStage = stage ?: return
+		requestSelection(selectListener)
+	}
+
+	internal fun requestSelection(selectListener: SelectListener): Disposable? {
+		val currentStage = stage ?: return null
 		toFront()
 		currentStage.keyboardFocus = this
 		listener = selectListener
+		return Disposable { if (listener === selectListener) listener = null }
 	}
 
 	override fun onRemovedFromStage() {

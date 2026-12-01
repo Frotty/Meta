@@ -4,19 +4,31 @@ import com.badlogic.gdx.Files
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.PerspectiveCamera
+import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Group
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.ui.Window
+import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import com.badlogic.gdx.utils.Json
 import de.fatox.meta.api.graphics.Renderer
 import de.fatox.meta.api.model.MetaProjectData
 import de.fatox.meta.api.model.MetaSceneData
+import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.assets.MetaData
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.shader.MetaShaderComposer
 import de.fatox.meta.shader.MetaShaderLibrary
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.RecordingUiManager
+import de.fatox.meta.test.toastStage
 import de.fatox.meta.ui.MetaEditorUI
+import de.fatox.meta.ui.components.MetaIconTextButton
+import de.fatox.meta.ui.components.MetaTextButton
+import de.fatox.meta.ui.dialogs.ShaderWizardDialog
 import de.fatox.meta.ui.tabs.SceneTab
+import de.fatox.meta.ui.windows.AssetDiscovererWindow
 import java.nio.file.Path
+import kotlin.reflect.KClass
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -63,6 +75,33 @@ class MetaProjectManagerTest {
 	}
 
 	@Test
+	fun `closing a shader wizard returns file clicks to the asset browser`(@TempDir directory: Path) {
+		lateinit var browser: AssetDiscovererWindow
+		val ui = object : UIManager by RecordingUiManager() {
+			override fun <T : Window> showWindow(windowClass: KClass<out T>): T = windowClass.java.cast(browser)
+		}
+		withEditor(directory, ui) { manager, _ ->
+			val root = FileHandle(directory.toFile())
+			manager.newProject(root, MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			manager.loadProject(project)
+			val file = project.child("level.metascene").apply { writeString("{}", false) }
+			val opened = mutableListOf<FileHandle>()
+			MetaInject.inject<AssetDiscoverer>().addOpenListener(file.extension()) { opened.add(it) }
+			val stage = toastStage()
+			browser = AssetDiscovererWindow().also(stage::addActor)
+			val wizard = ShaderWizardDialog().also(stage::addActor)
+			val choose = checkNotNull(wizard.findDescendant { it is MetaTextButton && it.text.toString() == "..." })
+			val fileButton = checkNotNull(browser.findDescendant { it is MetaIconTextButton && it.text.toString() == file.name() })
+
+			choose.click()
+			wizard.remove()
+			fileButton.click()
+			assertEquals(listOf(file), opened)
+		}
+	}
+
+	@Test
 	fun `scenes with the same filename open independently and close on project switch`(@TempDir directory: Path) {
 		withEditor(directory) { manager, editor ->
 			val root = FileHandle(directory.toFile())
@@ -91,8 +130,8 @@ class MetaProjectManagerTest {
 		}
 	}
 
-	private fun withEditor(directory: Path, test: (MetaProjectManager, MetaEditorUI) -> Unit) {
-		MetaHeadlessUi.install(uiManager = { RecordingUiManager() })
+	private fun withEditor(directory: Path, ui: UIManager = RecordingUiManager(), test: (MetaProjectManager, MetaEditorUI) -> Unit) {
+		MetaHeadlessUi.install(uiManager = { ui })
 		val files = Gdx.files
 		try {
 			val bundledAssets = FileHandle("../assets")
@@ -124,5 +163,17 @@ class MetaProjectManagerTest {
 			Gdx.files = files
 			MetaHeadlessUi.dispose()
 		}
+	}
+
+	private fun Actor.findDescendant(matches: (Actor) -> Boolean): Actor? {
+		if (matches(this)) return this
+		if (this is Group) {
+			for (index in 0 until children.size) children[index].findDescendant(matches)?.let { return it }
+		}
+		return null
+	}
+
+	private fun Actor.click() {
+		listeners.filterIsInstance<ClickListener>().last().clicked(InputEvent(), 0f, 0f)
 	}
 }
