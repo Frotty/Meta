@@ -67,3 +67,9 @@ jar {
 		archiveFile.get().asFile.setExecutable(true, false)
 	}
 }
+
+tasks.named('startScripts') {
+	// The editor JAR already includes its runtime dependencies. Repeating the install path for every
+	// dependency can exceed cmd.exe's command-line limit before Java starts.
+	classpath = files(tasks.named('jar'))
+}
