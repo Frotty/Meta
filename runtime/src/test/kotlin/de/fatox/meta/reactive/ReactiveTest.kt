@@ -483,6 +483,48 @@ internal class ReactiveTest {
 	}
 
 	@Test
+	fun `cleanup registered after an effect disposes its own scope still runs`() {
+		val close = signal(false)
+		val scope = ReactiveScope()
+		var releases = 0
+		try {
+			scope.effect {
+				if (close.value) {
+					scope.dispose()
+					onCleanup { releases++ }
+				}
+			}
+			close.value = true
+			assertEquals(1, releases)
+			close.value = false
+			assertEquals(1, releases)
+		} finally {
+			scope.dispose()
+		}
+	}
+
+	@Test
+	fun `disposing a nested effect does not subscribe the caller to its cleanup reads`() {
+		val close = signal(false)
+		val teardownState = signal(0)
+		val child = effect { onCleanup { teardownState.value } }
+		var parentRuns = 0
+		val parent = effect {
+			parentRuns++
+			if (close.value) child.dispose()
+		}
+		try {
+			close.value = true
+			assertEquals(2, parentRuns)
+			teardownState.value = 1
+			assertEquals(2, parentRuns)
+		} finally {
+			parent.dispose()
+			child.dispose()
+		}
+	}
+
+	@Test
 	fun `failing effect cleanup still releases the other resources exactly once`() {
 		val source = signal(0)
 		val order = mutableListOf<String>()

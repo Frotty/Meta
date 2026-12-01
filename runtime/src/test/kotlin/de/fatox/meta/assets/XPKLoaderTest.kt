@@ -1,6 +1,8 @@
 package de.fatox.meta.assets
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.utils.GdxRuntimeException
 import de.fatox.meta.api.crypto.HASH_LENGTH
 import de.fatox.meta.api.crypto.hash
@@ -44,6 +46,23 @@ class XPKLoaderTest {
 			withArchive(mapOf("extra.bin" to byteArrayOf(4))) { file, _ -> file.copyTo(pack) }
 			assertTrue(provider.loadPackedAssetsFromFolder(packs))
 			assertContentEquals(byteArrayOf(4), provider.getResource("extra.bin", FileHandle::class.java).readBytes())
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a synchronous asset load releases the archive cache when the queue drains`(@TempDir directory: File) {
+		GdxTestEnvironment.ensure()
+		val root = FileHandle(directory)
+		val pixels = Gdx.files.internal("meta-icon-error.png").readBytes()
+		withArchive(mapOf("packed.png" to pixels)) { file, _ -> file.copyTo(root.child("content.xpk")) }
+		val provider = MetaAssetProvider()
+		try {
+			provider.loadPackedAssetsFromFolder(root)
+			val packed = provider.getResource("packed.png", FileHandle::class.java) as XPKFileHandle
+			provider.getResource("packed.png", Pixmap::class.java)
+			assertTrue(packed.archive.isFullyReleased)
 		} finally {
 			provider.dispose()
 		}

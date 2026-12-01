@@ -9,6 +9,7 @@ import com.badlogic.gdx.assets.AssetManager
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.PixmapIO
+import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.TextureAtlas
 import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.g3d.Material
@@ -135,6 +136,61 @@ class MetaAssetProviderTest {
 			AsynchronousAssetLoader::class.java.isAssignableFrom(MetaTextureLoader::class.java),
 			"Texture decoding and mip generation must stay on AssetManager's worker",
 		)
+	}
+
+	@Test
+	fun `a staged texture becomes ready only after its pixels have uploaded`(@TempDir directory: File) {
+		MetaHeadlessUi.install()
+		val root = FileHandle(directory)
+		val file = root.child("staged.png")
+		val provider = MetaAssetProvider()
+		try {
+			val image = Pixmap(512, 512, Pixmap.Format.RGBA8888)
+			try {
+				PixmapIO.writePNG(file, image)
+			} finally {
+				image.dispose()
+			}
+			provider.loadRawAssetsFromFolder(root)
+			provider.load(file.name(), Texture::class.java)
+			// Stop at the boundary between the libGDX allocation and Meta's incremental pixel upload.
+			val manager = assetManagerOf(provider)
+			manager.finishLoading()
+			assertTrue(manager.isLoaded(file.path(), Texture::class.java))
+			assertFalse(provider.isLoaded(file.name(), Texture::class.java))
+			assertFalse(provider.update(0))
+			assertEquals(512, provider.getResource(file.name(), Texture::class.java).width)
+			assertTrue(provider.isLoaded(file.name(), Texture::class.java))
+			assertTrue(provider.update(0))
+		} finally {
+			provider.dispose()
+			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `an atlas loaded while completing another asset exposes its frames on retrieval`(@TempDir directory: File) {
+		MetaHeadlessUi.install()
+		val root = FileHandle(directory)
+		val provider = MetaAssetProvider()
+		try {
+			val page = Pixmap(4, 4, Pixmap.Format.RGBA8888)
+			try {
+				PixmapIO.writePNG(root.child("sheet.png"), page)
+			} finally {
+				page.dispose()
+			}
+			root.child("sheet.atlas").writeString("sheet.png\nsize: 4, 4\nmy_frame\n  bounds: 0, 0, 1, 1\n", false)
+			provider.loadRawAssetsFromFolder(root)
+			provider.load("sheet.atlas", TextureAtlas::class.java)
+			provider.getResource("meta-icon-error.png", Pixmap::class.java)
+			val frame = provider.getResource("my_frame", TextureRegion::class.java)
+			val atlas = provider.getResource("sheet.atlas", TextureAtlas::class.java)
+			assertEquals(atlas.findRegion("my_frame"), frame)
+		} finally {
+			provider.dispose()
+			MetaHeadlessUi.dispose()
+		}
 	}
 
 	@Test

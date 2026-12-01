@@ -94,9 +94,15 @@ class MetaAssetProvider : AssetProvider {
 	override val progress: Float get() = assetManager.progress
 
 	override fun <T : Any> isLoaded(name: String, type: Class<T>): Boolean {
-		if (assetManager.isLoaded(name, type)) return true
+		if (isAssetReady(name, type)) return true
 		val resolved = resolveAsset(name) ?: return false
-		return assetManager.isLoaded(resolved.path(), type)
+		return isAssetReady(resolved.path(), type)
+	}
+
+	private fun isAssetReady(name: String, type: Class<*>): Boolean {
+		if (!assetManager.isLoaded(name, type)) return false
+		return type != Texture::class.java || stagedTextureUploads.isEmpty ||
+			!stagedTextureUploads.isPending(assetManager[name, Texture::class.java])
 	}
 
 	override fun loadPackedAssetsFromFolder(folder: FileHandle): Boolean {
@@ -252,23 +258,12 @@ class MetaAssetProvider : AssetProvider {
 			if (finalizationCursor >= pendingFinalization.size) finalizationCursor = 0
 			val descriptor = pendingFinalization[finalizationCursor]
 			checks++
-			if (!assetManager.isLoaded(descriptor.fileName)) {
+			if (!isAssetReady(descriptor.fileName, descriptor.type)) {
 				finalizationCursor++
 				continue
 			}
 			finalizeLoadedAsset(descriptor)
 			pendingFinalization.removeIndex(finalizationCursor)
-		}
-	}
-
-	private fun finalizeLoadedAsset(fileName: String) {
-		for (index in 0 until pendingFinalization.size) {
-			val descriptor = pendingFinalization[index]
-			if (descriptor.fileName != fileName) continue
-			finalizeLoadedAsset(descriptor)
-			pendingFinalization.removeIndex(index)
-			if (finalizationCursor > index) finalizationCursor--
-			return
 		}
 	}
 
@@ -288,8 +283,12 @@ class MetaAssetProvider : AssetProvider {
 			applyAnisotropy()
 		}
 		if (descriptor.type == TextureAtlas::class.java) {
-			atlasCache.add(assetManager.get(descriptor.fileName, TextureAtlas::class.java))
+			registerAtlas(assetManager.get(descriptor.fileName, TextureAtlas::class.java))
 		}
+	}
+
+	private fun registerAtlas(atlas: TextureAtlas) {
+		if (!atlasCache.contains(atlas, true)) atlasCache.add(atlas)
 	}
 
 	override fun update(millis: Int): Boolean {
@@ -377,14 +376,28 @@ class MetaAssetProvider : AssetProvider {
 		}
 	}
 
+	private fun <T : Any> readLoadedAsset(name: String, type: Class<T>): T {
+		val asset = assetManager[name, type]
+		if (asset is Texture && stagedTextureUploads.isPending(asset)) finishReadyAssets()
+		if (asset is TextureAtlas) registerAtlas(asset)
+		return asset
+	}
+
+	private fun finishReadyAssets() {
+		stagedTextureUploads.finish()
+		// A synchronous load can also complete assets queued ahead of the requested one.
+		finalizeLoadedAssets(pendingFinalization.size)
+		if (!isLoadPhaseActive()) releaseArchiveCaches()
+	}
+
 	override fun <T : Any> getResource(fileName: String, type: Class<T>, index: Int): T {
 		val cachedFile = resolveAsset(fileName)
 		return when {
 			type == FileHandle::class.java -> {
 				type.cast(cachedFile ?: Gdx.files.internal(fileName))
 			}
-			assetManager.isLoaded(fileName, type) -> assetManager[fileName, type]
-			cachedFile != null && assetManager.isLoaded(cachedFile.path(), type) -> assetManager[cachedFile.path(), type]
+			assetManager.isLoaded(fileName, type) -> readLoadedAsset(fileName, type)
+			cachedFile != null && assetManager.isLoaded(cachedFile.path(), type) -> readLoadedAsset(cachedFile.path(), type)
 			type == TextureRegion::class.java -> {
 				var region: TextureRegion? = null
 				for (atlasIndex in 0 until atlasCache.size) {
@@ -401,8 +414,7 @@ class MetaAssetProvider : AssetProvider {
 				load(fileName, type)
 				val resolvedName = cachedFile?.path() ?: fileName
 				loadWithRecovery { assetManager.finishLoadingAsset<Any>(resolvedName) }
-				stagedTextureUploads.finish()
-				finalizeLoadedAsset(resolvedName)
+				finishReadyAssets()
 				getResource(fileName, type)
 			}
 		} ?: throw GdxRuntimeException("Resource not found: $fileName")
@@ -414,9 +426,7 @@ class MetaAssetProvider : AssetProvider {
 
 	override fun finish() {
 		loadWithRecovery { assetManager.finishLoading() }
-		stagedTextureUploads.finish()
-		finalizeLoadedAssets(Int.MAX_VALUE)
-		releaseArchiveCaches()
+		finishReadyAssets()
 	}
 
 	override fun dispose() {
