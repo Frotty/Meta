@@ -9,7 +9,6 @@ import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.model.RenderBufferData
 import de.fatox.meta.api.ui.showDialog
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
-import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.shader.MetaShaderComposer
 import de.fatox.meta.shader.MetaShaderLibrary
 import de.fatox.meta.shader.ShaderComposition
@@ -29,14 +28,18 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 	private lateinit var renderSelectbox: MetaSelectBox<String>
 	private lateinit var bufferTable: MetaTable
 	private lateinit var addButton: MetaImageButton
+	private var refreshingSelection = false
 
 	init {
 		setupEmpty()
-		shaderComposer.changes.subscribe {
-			shaderComposer.currentComposition?.let(::loadComposition)
-		}
-		shaderLibrary.changes.subscribe {
-			shaderComposer.currentComposition?.let(::loadComposition)
+	}
+
+	override fun onShown() {
+		super.onShown()
+		reactiveScope.effect("shader composer contents") {
+			shaderComposer.changes()
+			shaderLibrary.changes()
+			refreshCompositions()
 		}
 	}
 
@@ -53,10 +56,11 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 		renderSelectbox.items = Array()
 		renderSelectbox.addListener(object : ChangeListener() {
 			override fun changed(event: ChangeEvent, actor: Actor) {
-				val selectedComp = shaderComposer.getComposition(renderSelectbox.selected)
+				if (refreshingSelection) return
+				val name = renderSelectbox.selected ?: return
+				val selectedComp = shaderComposer.getComposition(name)
 				if (selectedComp != null && shaderComposer.currentComposition != selectedComp) {
 					shaderComposer.currentComposition = selectedComp
-					loadComposition(selectedComp)
 				}
 			}
 		})
@@ -67,11 +71,6 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 		contentTable.row().padTop(2f)
 		contentTable.add(bufferTable).colspan(3).grow()
 
-		if (shaderComposer.compositions.size > 0) {
-			for (i in 0 until shaderComposer.compositions.size) {
-				addComposition(shaderComposer.compositions.get(i))
-			}
-		}
 	}
 
 	private fun setupNewBufferButton() {
@@ -109,6 +108,21 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 		renderSelectbox.selected = shaderComposition.data.name
 
 		loadComposition(shaderComposition)
+	}
+
+	private fun refreshCompositions() {
+		val compositions = shaderComposer.compositions
+		val items = Array<String>(compositions.size)
+		for (index in 0 until compositions.size) items.add(compositions[index].data.name)
+		val selected = shaderComposer.currentComposition
+		refreshingSelection = true
+		try {
+			renderSelectbox.items = items
+			if (selected != null) renderSelectbox.selected = selected.data.name
+		} finally {
+			refreshingSelection = false
+		}
+		if (selected == null) bufferTable.clear() else loadComposition(selected)
 	}
 
 	private fun loadComposition(shaderComposition: ShaderComposition) {

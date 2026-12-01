@@ -48,6 +48,9 @@ class MetaShaderLibraryTest {
 			projects.open(first)
 			library.loadProjectShaders()
 			assertEquals(listOf("Default", "Custom"), library.getLoadedShaders().map { it.data.name })
+			val custom = library.getLoadedShaders()[1]
+			assertSame(custom, library.getShaderHandle("meta/shaders/custom.msh"))
+			assertSame(custom, library.getShaderHandle("meta\\shaders\\custom.msh"))
 
 			projects.open(root.child("second"))
 			assertEquals(listOf("Default"), library.getLoadedShaders().map { it.data.name })

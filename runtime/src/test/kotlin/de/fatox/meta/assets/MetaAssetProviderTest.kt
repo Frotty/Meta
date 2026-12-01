@@ -8,11 +8,14 @@ import com.badlogic.gdx.assets.AssetLoaderParameters
 import com.badlogic.gdx.assets.AssetManager
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Pixmap
+import com.badlogic.gdx.graphics.PixmapIO
+import com.badlogic.gdx.graphics.g2d.TextureAtlas
 import com.badlogic.gdx.utils.GdxRuntimeException
 import de.fatox.meta.assets.xpk.XpkProfile
 import de.fatox.meta.assets.xpk.XpkWriter
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.test.GdxTestEnvironment
+import de.fatox.meta.test.MetaHeadlessUi
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -87,6 +90,47 @@ class MetaAssetProviderTest {
 			AsynchronousAssetLoader::class.java.isAssignableFrom(MetaTextureLoader::class.java),
 			"Texture decoding and mip generation must stay on AssetManager's worker",
 		)
+	}
+
+	@Test
+	fun `animation frames use the complete atlas names and never pad missing frames`() {
+		MetaHeadlessUi.install()
+		val root = FileHandle.tempDirectory("meta-animation-atlas")
+		val provider = MetaAssetProvider()
+		try {
+			val page = Pixmap(4, 4, Pixmap.Format.RGBA8888)
+			try {
+				PixmapIO.writePNG(root.child("sheet.png"), page)
+			} finally {
+				page.dispose()
+			}
+			root.child("sheet.atlas").writeString(
+				"""
+				sheet.png
+				size: 4, 4
+				Aa
+				  bounds: 0, 0, 1, 1
+				  index: 0
+				Aa
+				  bounds: 1, 0, 1, 1
+				  index: 1
+				BB
+				  bounds: 2, 0, 1, 1
+				  index: 0
+				""".trimIndent(), false,
+			)
+			provider.loadRawAssetsFromFolder(root)
+			provider.getResource("sheet.atlas", TextureAtlas::class.java)
+
+			assertEquals("Aa", (provider.loadAnimationFrames("Aa", 1).first() as TextureAtlas.AtlasRegion).name)
+			assertEquals("BB", (provider.loadAnimationFrames("BB", 1).first() as TextureAtlas.AtlasRegion).name)
+			assertEquals(2, provider.loadAnimationFrames("Aa", 10).size)
+			assertEquals(2, provider.loadAnimationFrames("Aa").size)
+		} finally {
+			provider.dispose()
+			root.deleteDirectory()
+			MetaHeadlessUi.dispose()
+		}
 	}
 
 	@Test

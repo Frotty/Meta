@@ -203,9 +203,11 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 	}
 
 	override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-		// A cancelled touch (e.g. OS-interrupted gesture) must release any drag state, so treat it like a touch-up
-		// rather than crashing. libGDX does call this on some platforms.
-		return touchUp(screenX, screenY, pointer, button)
+		val exclusiveProcessor = exclusiveProcessor
+		if (exclusiveProcessor != null) {
+			return exclusiveProcessor.touchCancelled(screenX, screenY, pointer, button)
+		}
+		return dispatchToProcessors { it.touchCancelled(screenX, screenY, pointer, button) }
 	}
 
 	override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {

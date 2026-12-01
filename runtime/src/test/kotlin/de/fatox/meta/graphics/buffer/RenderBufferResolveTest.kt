@@ -23,7 +23,9 @@ import java.lang.reflect.Proxy
 import java.nio.IntBuffer
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -36,6 +38,7 @@ class RenderBufferResolveTest {
 		val graphics = Gdx.graphics
 		val previousGl30 = Gdx.gl30
 		val events = mutableListOf<String>()
+		var failNextBuild = false
 		val recorder = Proxy.newProxyInstance(GL30::class.java.classLoader, arrayOf(GL30::class.java)) { _, method, args ->
 			when (method.name) {
 				"glCheckFramebufferStatus" -> GL20.GL_FRAMEBUFFER_COMPLETE
@@ -46,6 +49,7 @@ class RenderBufferResolveTest {
 				}
 				"glBlitFramebuffer" -> events.add("blit ${args[2]}x${args[3]} mask=${args[8]}")
 				"glClear" -> events.add("clear")
+				"glDeleteFramebuffer" -> events.add("delete ${args[0]}")
 				else -> if (method.declaringClass == GL20::class.java) method.invoke(gl, *(args ?: emptyArray())) else null
 			}
 		} as GL30
@@ -59,6 +63,7 @@ class RenderBufferResolveTest {
 			singleton<GraphicsHandler> {
 				object : GraphicsHandler by NoGraphicsHandler {
 					override fun build(fbo: MultisampleFBO) {
+						if (failNextBuild) error("Could not allocate the replacement framebuffer")
 						val target = FrameBufferBuilder(fbo.width, fbo.height)
 						fbo.framebufferHandle = Gdx.gl20.glGenFramebuffer()
 						val specs = fbo.bufferBuilder.textureAttachmentSpecs
@@ -101,6 +106,17 @@ class RenderBufferResolveTest {
 							assertEquals(emptyList(), events.filter { it.startsWith("blit") })
 							assertNotSame(previousTextures, handle.colorTextures)
 							previousTextures = handle.colorTextures
+							val workingFramebuffer = handle.getFBO()
+							events.clear()
+							failNextBuild = true
+							try {
+								assertFailsWith<IllegalStateException> { handle.rebuild(width + 8, 24) }
+							} finally {
+								failNextBuild = false
+							}
+							assertEquals(workingFramebuffer, handle.getFBO())
+							assertSame(previousTextures, handle.colorTextures)
+							assertEquals(emptyList(), events.filter { it.startsWith("delete") })
 							repeat(2) {
 								events.clear()
 								handle.begin()

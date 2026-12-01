@@ -1,6 +1,5 @@
 package de.fatox.meta.shader
 
-import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
@@ -8,13 +7,12 @@ import de.fatox.meta.api.graphics.GLShaderHandle
 import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.model.MetaShaderCompData
 import de.fatox.meta.api.model.RenderBufferData
-import de.fatox.meta.api.ui.UIManager
-import de.fatox.meta.api.ui.getWindow
 import de.fatox.meta.ide.ProjectManager
+import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.reactive.ReactiveValue
+import de.fatox.meta.reactive.batch
 import de.fatox.meta.reactive.intSignal
-import de.fatox.meta.ui.windows.ShaderComposerWindow
 
 const val META_COMP_SUFFIX = ".mco"
 const val META_COMP_PATH = "meta/compositions/"
@@ -22,8 +20,8 @@ const val META_COMP_PATH = "meta/compositions/"
 class MetaShaderComposer {
 	private val projectManager: ProjectManager by lazyInject()
 	private val json: Json by lazyInject()
-	private val uiManager: UIManager by lazyInject()
-	private val shaderLibrary: MetaShaderLibrary by lazyInject()
+	// The library must register its project-load callback before compositions resolve their shaders.
+	private val shaderLibrary: MetaShaderLibrary = inject()
 
 	val compositions = Array<ShaderComposition>(2)
 
@@ -44,33 +42,29 @@ class MetaShaderComposer {
 			loadProjectCompositions()
 			false
 		}
-		Gdx.app.postRunnable { this.loadProjectCompositions() }
+		loadProjectCompositions()
 	}
 
 	fun loadProjectCompositions() {
-		if (projectManager.hasCurrentProject) {
+		if (!projectManager.hasCurrentProject) return
+		val compositionFiles = projectManager.currentProjectRoot.child(META_COMP_PATH)
+			.list { pathname -> pathname.name.endsWith(META_COMP_SUFFIX) }
+		val loaded = compositionFiles.map { file ->
+			ShaderComposition(file, json.fromJson(MetaShaderCompData::class.java, file.readString()))
+		}
+		batch {
 			for (index in 0 until compositions.size) {
 				compositions[index].dispose()
 			}
 			compositions.clear()
-			val compositionFolder = projectManager.currentProjectRoot.child(META_COMP_PATH)
-			if (compositionFolder.exists()) {
-				val compositionFiles =
-					compositionFolder.list { pathname -> pathname.name.endsWith(META_COMP_SUFFIX) }
-				for (index in compositionFiles.indices) {
-					val metaComp = compositionFiles[index]
-					val compositionData = json.fromJson(MetaShaderCompData::class.java, metaComp.readString())
-					addComposition(ShaderComposition(metaComp, compositionData))
-				}
-			}
+			for (index in loaded.indices) compositions.add(loaded[index])
+			currentComposition = loaded.lastOrNull()
 		}
 	}
 
 	fun addComposition(composition: ShaderComposition?) {
 		if (composition != null) {
 			compositions.add(composition)
-			val window = uiManager.getWindow<ShaderComposerWindow>()
-			window.addComposition(composition)
 			currentComposition = composition
 		}
 	}
@@ -100,12 +94,13 @@ class MetaShaderComposer {
 			currentComposition?.let {
 				it.setType(handle, intype)
 				saveComposition(it)
+				notifyChanged()
 			}
 		}
 	}
 
 	fun addRenderBuffer(data: RenderBufferData): RenderBufferHandle {
-		val bufferHandle = RenderBufferHandle(data, MetaGeoShader(shaderLibrary.getFirstShader()))
+		val bufferHandle = RenderBufferHandle(data, shaderLibrary.createPassShader(data.metaShaderPath, data.inType))
 		currentComposition?.let {
 			it.addBufferHandle(bufferHandle)
 			saveComposition(it)
@@ -116,11 +111,11 @@ class MetaShaderComposer {
 
 	fun newShaderComposition(name: String) {
 		val fileHandle = projectManager.currentProjectRoot.child(META_COMP_PATH + name + META_COMP_SUFFIX)
+		require(!fileHandle.exists()) { "A shader composition named '$name' already exists" }
 		val metaShaderCompData = MetaShaderCompData(name)
 		val shaderComposition = ShaderComposition(fileHandle, metaShaderCompData)
-		addComposition(shaderComposition)
 		saveComposition(shaderComposition)
-		notifyChanged()
+		addComposition(shaderComposition)
 	}
 
 	fun removeBufferHandle(handle: RenderBufferHandle) {

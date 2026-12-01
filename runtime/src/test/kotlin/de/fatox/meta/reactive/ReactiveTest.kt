@@ -855,6 +855,18 @@ internal class ReactiveTest {
 	// ----------------------------------------------------------------------------------------- cycle safety
 
 	@Test
+	fun `computed cycles fail with a reactive exception and can recover`() {
+		val cyclic = signal(true)
+		lateinit var second: ReactiveValue<Int>
+		val first = computed { if (cyclic()) second() + 1 else 1 }
+		second = computed { first() + 1 }
+
+		assertFailsWith<ReactiveCycleException> { second() }
+		cyclic.value = false
+		assertEquals(2, second())
+	}
+
+	@Test
 	fun `a self-feeding effect settles instead of looping forever`() {
 		withMaxRuns(50) {
 			val a = signal(0)
@@ -917,6 +929,46 @@ internal class ReactiveTest {
 	}
 
 	// ----------------------------------------------------------------------------------------- error recovery
+
+	@Test
+	fun `effects depending on a failed computed chain retry when its input changes`() {
+		val source = signal(0)
+		val checked = computed { source().also { check(it >= 0) } }
+		val derived = computed { checked() * 2 }
+		var observed = -1
+		val subscription = effect { observed = derived() }
+		try {
+			assertEquals(0, observed)
+			assertFailsWith<IllegalStateException> { source.value = -1 }
+			source.value = 2
+			assertEquals(4, observed)
+		} finally {
+			subscription.dispose()
+		}
+	}
+
+	@Test
+	fun `recomputed values keep the dependency that threw during a read`() {
+		val source = signal(0)
+		val offset = signal(1)
+		val checked = computed { source().also { check(it >= 0) } }
+		val derived = computed { offset() + checked() }
+		var observed = -1
+		val subscription = effect { observed = derived() }
+		try {
+			assertEquals(1, observed)
+			assertFailsWith<IllegalStateException> {
+				batch {
+					offset.value = 2
+					source.value = -1
+				}
+			}
+			source.value = 4
+			assertEquals(6, observed)
+		} finally {
+			subscription.dispose()
+		}
+	}
 
 	@Test
 	fun `an effect whose body throws stays runnable and does not wedge others`() {

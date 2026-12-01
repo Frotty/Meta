@@ -26,18 +26,19 @@ class MetaSceneManager : SceneManager {
 	private val uiManager: UIManager by lazyInject()
 
 	override fun createNew(name: String): MetaSceneHandle {
+		val sceneFile = projectManager.currentProjectRoot.child("$FOLDER$name.$EXTENSION")
+		require(!sceneFile.exists()) { "A scene named '$name' already exists" }
 		val currentComposition = shaderComposer.currentComposition
 		val path = if (currentComposition != null) projectManager.relativize(currentComposition.compositionHandle) else ""
 		val metaSceneData = MetaSceneData(name, path, Vector3.Y, true)
-		val sceneFile = projectManager.currentProjectRoot.child("$FOLDER$name.$EXTENSION")
 		sceneFile.writeBytesAtomic(json.toJson(metaSceneData).toByteArray())
 		val metaSceneHandle = MetaSceneHandle(metaSceneData, shaderComposer.currentComposition, sceneFile)
-		metaEditorUI.addTab(SceneTab(metaSceneHandle))
+		metaEditorUI.openTab(SceneTab(metaSceneHandle))
 		return metaSceneHandle
 	}
 
 	override fun loadScene(projectFile: FileHandle) {
-		if (metaEditorUI.tryFocusTab(projectFile.name())) return
+		if (metaEditorUI.tryFocusScene(projectFile)) return
 		val metaSceneData = try {
 			json.fromJson(MetaSceneData::class.java, projectFile.readString())
 		} catch (e: Exception) {
@@ -45,7 +46,7 @@ class MetaSceneManager : SceneManager {
 			return
 		}
 		val composition = shaderComposer.getComposition(metaSceneData.compositionPath)
-		metaEditorUI.addTab(SceneTab(MetaSceneHandle(metaSceneData, composition, projectFile)))
+		metaEditorUI.openTab(SceneTab(MetaSceneHandle(metaSceneData, composition, projectFile)))
 	}
 
 	override fun saveScene(sceneHandle: MetaSceneHandle) {

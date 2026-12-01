@@ -1,5 +1,6 @@
 package de.fatox.meta.ui
 
+import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.scenes.scene2d.ui.Table
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.info
@@ -12,6 +13,8 @@ import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.screens.MetaEditorScreen
 import de.fatox.meta.ui.components.MetaTabbedPane
 import de.fatox.meta.ui.tabs.MetaTab
+import de.fatox.meta.ui.tabs.ProjectHomeTab
+import de.fatox.meta.ui.tabs.SceneTab
 import de.fatox.meta.ui.tabs.WelcomeTab
 
 private val log = MetaLoggerFactory.logger {}
@@ -88,6 +91,30 @@ class MetaEditorUI {
 
 	fun addTab(tab: MetaTab) {
 		tabbedPane.add(tab)
+	}
+
+	internal fun closeProjectTabs() {
+		for (index in tabbedPane.tabs.size - 1 downTo 0) {
+			val tab = tabbedPane.tabs[index]
+			if (tab is ProjectHomeTab || tab is SceneTab) tabbedPane.remove(tab)
+		}
+	}
+
+	internal fun openTab(tab: MetaTab) {
+		tabbedPane.add(tab)
+		tabbedPane.switchTab(tab)
+	}
+
+	internal fun tryFocusScene(file: FileHandle): Boolean {
+		val path = file.file().toPath().toAbsolutePath().normalize()
+		for (index in 0 until tabbedPane.tabs.size) {
+			val tab = tabbedPane.tabs[index] as? SceneTab ?: continue
+			if (tab.sceneHandle.sceneFile.file().toPath().toAbsolutePath().normalize() == path) {
+				tabbedPane.switchTab(tab)
+				return true
+			}
+		}
+		return false
 	}
 
 	private fun getTab(name: String): MetaTab? =

@@ -122,6 +122,7 @@ class MetaSoundPlayer {
 		// Create and populate handle.
 		val soundHandle = MetaSoundHandle(soundDefinition)
 		soundHandle.soundPos = soundPos
+		soundHandle.updatesPosition = listenerPos != null
 
 		Gdx.app.postRunnable {
 			// stopSound/stopAllSounds may have run between playSound and this deferred start;
@@ -223,11 +224,11 @@ class MetaSoundPlayer {
 	}
 
 	/**
-	 * Stop a sound handle. Optionally allow it to fade out instead of stopping immediately.
+	 * Stops a sound handle. Positional handles can fade through [updateDynamicSounds].
 	 */
 	fun stopSound(soundHandle: MetaSoundHandle?, fadeOut: Boolean = true) {
 		if (soundHandle != null && !soundHandle.isDone) {
-			if (fadeOut) {
+			if (fadeOut && soundHandle.updatesPosition) {
 				// Start fading out, not done yet.
 				soundHandle.beginFadeOut()
 			} else {

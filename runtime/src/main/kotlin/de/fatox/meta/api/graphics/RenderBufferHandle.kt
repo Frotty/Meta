@@ -21,8 +21,6 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 
 	fun rebuild(width: Int, height: Int) {
 		log.debug { "rebuilt width=$width height=$height" }
-		metaFrameBuffer.dispose()
-
 		val targetsNum = metaShader.shaderHandle.targets.size
 		val builder = MultisampleFBO.FrameBufferBuilder(width, height)
 		repeat(targetsNum) {
@@ -32,13 +30,17 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 			builder.addDepthTextureAttachment(GL30.GL_DEPTH_COMPONENT32F, GL30.GL_FLOAT)
 		}
 		val source = builder.build()
-		val target = requireNotNull(source.nonMultisampledFbo) { "Framebuffer has no resolve target" }
-		metaFrameBuffer = source
-		colorTextures = if (targetsNum > 1) {
-			target.textureAttachments
-		} else {
-			Array<Texture>(1).apply { add(target.colorBufferTexture) }
+		val textures = try {
+			val target = checkNotNull(source.nonMultisampledFbo) { "Framebuffer has no resolve target" }
+			if (targetsNum > 1) target.textureAttachments else Array.with(target.colorBufferTexture)
+		} catch (failure: Throwable) {
+			source.dispose()
+			throw failure
 		}
+		val previous = metaFrameBuffer
+		metaFrameBuffer = source
+		colorTextures = textures
+		previous.dispose()
 	}
 
 	val height: Int

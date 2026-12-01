@@ -8,6 +8,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
 import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.api.ui.showWindow
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.ui.windows.AssetDiscovererWindow
@@ -24,6 +25,7 @@ class AssetSelectButton {
 			fileValue.value = value
 		}
 	private var selectListener: AssetDiscovererWindow.SelectListener? = null
+	private var selectionRequest: Disposable? = null
 
 	private val uiManager: UIManager by lazyInject()
 
@@ -44,15 +46,13 @@ class AssetSelectButton {
 		selectAssetButton = MetaTextButton("...")
 		selectAssetButton.addListener(object : ClickListener() {
 			override fun clicked(event: InputEvent, x: Float, y: Float) {
+				cancelSelection()
 				uiManager.showWindow<AssetDiscovererWindow> {
-					enableSelectionMode { selected: FileHandle? ->
+					selectionRequest = requestSelection { selected: FileHandle? ->
+						selectionRequest = null
 						this@AssetSelectButton.file = selected
 						selectListener?.onSelect(selected)
-						assetNameLabel.text = if (selected != null) {
-							name + ": " + selected.name()
-						} else {
-							"Select " + name
-						}
+						updateLabel()
 						// Bring window to Front
 						var table: Group? = this@AssetSelectButton.table
 						while (table != null && table !is Window) {
@@ -75,6 +75,21 @@ class AssetSelectButton {
 
 	fun hasFile(): Boolean {
 		return fileValue()?.exists() == true
+	}
+
+	internal fun cancelSelection() {
+		selectionRequest?.dispose()
+		selectionRequest = null
+	}
+
+	internal fun clearSelection() {
+		cancelSelection()
+		file = null
+		updateLabel()
+	}
+
+	private fun updateLabel() {
+		assetNameLabel.text = file?.let { "$name: ${it.name()}" } ?: "Select $name"
 	}
 
 	fun setSelectListener(selectListener: AssetDiscovererWindow.SelectListener) {

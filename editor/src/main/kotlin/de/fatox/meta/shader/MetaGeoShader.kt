@@ -24,21 +24,25 @@ class MetaGeoShader(shaderHandle: GLShaderHandle) : MetaGLShader(shaderHandle) {
 	private var s_diffuseTex: Int = -1
 	private var s_normalTex: Int = -1
 
-	private lateinit var whiteTex: Texture
+	private var whiteTex: Texture? = null
 	private lateinit var emptyNormals: Texture
 
 	private val assetProvider: AssetProvider by lazyInject()
 
 	override fun init() {
+		if (whiteTex != null) return
 		u_diffuseColor = shaderProgram.getUniformLocation("u_diffuseColor")
 		s_diffuseTex = shaderProgram.getUniformLocation("s_diffuseTex")
 		s_normalTex = shaderProgram.getUniformLocation("s_normalTex")
+		emptyNormals = assetProvider["models/empty_n.png"]
 
 		val pixmap = Pixmap(1, 1, Pixmap.Format.RGB888)
-		pixmap.drawPixel(0, 0, Color.WHITE.toIntBits())
-		whiteTex = Texture(pixmap)
-		pixmap.dispose() // Texture has uploaded the data; the CPU-side pixmap is no longer needed.
-		emptyNormals = assetProvider["models/empty_n.png"]
+		try {
+			pixmap.drawPixel(0, 0, Color.WHITE.toIntBits())
+			whiteTex = Texture(pixmap)
+		} finally {
+			pixmap.dispose()
+		}
 	}
 
 	override fun begin(camera: Camera, context: RenderContext) {
@@ -58,7 +62,7 @@ class MetaGeoShader(shaderHandle: GLShaderHandle) : MetaGLShader(shaderHandle) {
 	override fun render(renderable: Renderable) {
 		shaderProgram.assignRenderableUniforms(camera, renderable)
 
-		val diffuseTex = renderable.material.getTexture(TextureAttribute.Diffuse) ?: whiteTex
+		val diffuseTex = renderable.material.getTexture(TextureAttribute.Diffuse) ?: checkNotNull(whiteTex)
 		shaderProgram.setUniformi(s_diffuseTex, context.textureBinder.bind(diffuseTex))
 		val normalTex = renderable.material.getTexture(TextureAttribute.Normal) ?: emptyNormals
 		shaderProgram.setUniformi(s_normalTex, context.textureBinder.bind(normalTex))
@@ -75,8 +79,13 @@ class MetaGeoShader(shaderHandle: GLShaderHandle) : MetaGLShader(shaderHandle) {
 	}
 
 	override fun dispose() {
-		super.dispose()
-		whiteTex.dispose()
+		try {
+			super.dispose()
+		} finally {
+			val texture = whiteTex
+			whiteTex = null
+			texture?.dispose()
+		}
 	}
 
 	companion object {

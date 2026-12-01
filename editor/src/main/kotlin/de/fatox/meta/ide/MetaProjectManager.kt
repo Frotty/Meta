@@ -32,18 +32,22 @@ class MetaProjectManager : ProjectManager {
 	private val onLoadListeners = Array<EventListener>()
 
 	override fun loadProject(projectFile: FileHandle): MetaProjectData? {
-		val realFile = if (!projectFile.name().endsWith("metaproject.json")) {
-			projectFile.child("metaproject.json")
+		val projectFileName = MetaProjectData.PROJECT_FILE_NAME
+		val realFile = if (projectFile.isDirectory || !projectFile.name().endsWith(projectFileName)) {
+			projectFile.child(projectFileName)
 		} else projectFile
 
 		val metaProjectData = try {
 			json.fromJson(MetaProjectData::class.java, realFile.readString())
+				?.takeIf { it.isValid } ?: error("Invalid project metadata")
 		} catch (e: Exception) {
 			uiManager.showToast("Failed to load project: ${e.message}")
 			return null
 		}
-		currentProjectRoot = realFile.parent()
-		createFolders()
+		val projectRoot = realFile.parent()
+		createFolders(projectRoot)
+		editorUI.closeProjectTabs()
+		currentProjectRoot = projectRoot
 		currentProject = metaProjectData
 		val lastProjects = if (metaData.has(lastProjectsKey)) metaData[lastProjectsKey] else Array()
 		if (!lastProjects.contains(realFile.path(), false)) {
@@ -54,27 +58,23 @@ class MetaProjectManager : ProjectManager {
 			onLoadListeners[index].handle(null)
 		}
 		editorUI.tryCloseTab("home")
-		editorUI.addTab(ProjectHomeTab(metaProjectData))
+		editorUI.openTab(ProjectHomeTab(metaProjectData))
 		return metaProjectData
 	}
 
 	override fun saveProject(projectData: MetaProjectData) {
-		val root = currentProjectRoot
-		if (!root.exists()) {
-			root.mkdirs()
-		}
-		// root is already the project's own folder once loadProject() has run; only nest a new child
-		// folder the first time (from newProject()), or a re-save after loading would create a duplicate.
-		val projectRoot = if (root.name() == projectData.name) root else root.child(projectData.name).also { it.mkdirs() }
-		currentProjectRoot = projectRoot
-		createFolders()
-		projectRoot.child(MetaProjectData.PROJECT_FILE_NAME).writeBytesAtomic(json.toJson(projectData).toByteArray())
-		uiManager.showToast("Project created")
+		writeProject(currentProjectRoot, projectData)
+		uiManager.showToast("Project saved")
 	}
 
 	override fun newProject(location: FileHandle, projectData: MetaProjectData) {
-		currentProjectRoot = location
-		saveProject(projectData)
+		val projectRoot = if (location.name() == projectData.name) location else location.child(projectData.name)
+		require(!projectRoot.child(MetaProjectData.PROJECT_FILE_NAME).exists()) {
+			"A project named '${projectData.name}' already exists in this location"
+		}
+		writeProject(projectRoot, projectData)
+		currentProjectRoot = projectRoot
+		uiManager.showToast("Project created")
 	}
 
 	override fun verifyProjectFile(file: FileHandle): Boolean = try {
@@ -83,9 +83,14 @@ class MetaProjectManager : ProjectManager {
 		false
 	}
 
-	private fun createFolders() {
-		currentProjectRoot.child("assets").mkdirs()
-		currentProjectRoot.child("scenes").mkdirs()
+	private fun writeProject(root: FileHandle, data: MetaProjectData) {
+		createFolders(root)
+		root.child(MetaProjectData.PROJECT_FILE_NAME).writeBytesAtomic(json.toJson(data).toByteArray())
+	}
+
+	private fun createFolders(root: FileHandle) {
+		root.child("assets").mkdirs()
+		root.child("scenes").mkdirs()
 	}
 
 	/**

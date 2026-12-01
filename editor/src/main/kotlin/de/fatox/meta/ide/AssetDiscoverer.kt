@@ -3,14 +3,14 @@ package de.fatox.meta.ide
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.ObjectMap
-import de.fatox.meta.api.ui.UIManager
-import de.fatox.meta.api.ui.getWindow
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
-import de.fatox.meta.ui.windows.AssetDiscovererWindow
+import de.fatox.meta.reactive.ReactiveValue
+import de.fatox.meta.reactive.intSignal
 
 class AssetDiscoverer {
-	private val uiManager: UIManager by lazyInject()
 	private val projectManager: ProjectManager by lazyInject()
+	private val revision = intSignal(0)
+	internal val changes: ReactiveValue<Int> get() = revision
 
 	var root: FileHandle? = null
 		private set
@@ -21,34 +21,34 @@ class AssetDiscoverer {
 	var currentChildFiles: Array<FileHandle>? = null
 		private set
 	private val fileOpenListeners = ObjectMap<String, AssetOpenListener>()
+	private var followsProject = false
+
 	fun openFolder(fileHandle: FileHandle?) {
 		currentFolder = fileHandle
 		refresh()
 	}
 
 	fun openChild(name: String?) {
-		currentFolder = currentFolder!!.child(name)
-		refresh()
+		if (name.isNullOrEmpty()) return
+		val child = currentFolder?.child(name) ?: return
+		if (child.isDirectory) openFolder(child)
 	}
 
 	fun refresh() {
-		currentChildFolders = Array()
-		currentChildFiles = Array()
-		val children = currentFolder!!.list()
+		val folders = Array<FileHandle>()
+		val files = Array<FileHandle>()
+		val children = currentFolder?.list() ?: emptyArray()
 		for (index in children.indices) {
 			val child = children[index]
 			if (child.isDirectory) {
-				currentChildFolders!!.add(child)
+				folders.add(child)
 			} else {
-				currentChildFiles!!.add(child)
+				files.add(child)
 			}
 		}
-		try {
-			val window = uiManager.getWindow<AssetDiscovererWindow>()
-			window.refresh()
-		} catch (e: Throwable) {
-			// Initialization order not clear, so the first time it throws a null pointer.
-		}
+		currentChildFolders = folders
+		currentChildFiles = files
+		revision.updateInt { it + 1 }
 	}
 
 	fun openFile(fileHandle: FileHandle) {
@@ -60,6 +60,13 @@ class AssetDiscoverer {
 	}
 
 	fun setRoot(path: String) {
+		if (!followsProject) {
+			followsProject = true
+			projectManager.addOnLoadListener {
+				setRoot("")
+				false
+			}
+		}
 		val projectRoot = projectManager.currentProjectRoot
 		setRoot(if (path.isEmpty()) projectRoot else projectRoot.child(path))
 	}

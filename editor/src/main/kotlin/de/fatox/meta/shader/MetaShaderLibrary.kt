@@ -6,7 +6,9 @@ import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.Json
 import com.badlogic.gdx.utils.ObjectMap
 import de.fatox.meta.api.graphics.GLShaderHandle
+import de.fatox.meta.api.graphics.MetaGLShader
 import de.fatox.meta.api.model.GLShaderData
+import de.fatox.meta.api.model.RenderBufferData
 import de.fatox.meta.ide.ProjectManager
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.reactive.ReactiveValue
@@ -58,7 +60,7 @@ class MetaShaderLibrary {
 		val fragHandle = if (projectFile) projectManager.currentProjectRoot.child(fragmentPath) else Gdx.files.internal(fragmentPath)
 		if (vertHandle.exists() && !vertHandle.isDirectory && fragHandle.exists() && !fragHandle.isDirectory) {
 			val handle = GLShaderHandle(shaderHandle, vertHandle, fragHandle, shaderData)
-			val key = if (projectFile) projectManager.relativize(shaderHandle) else shaderHandle.path()
+			val key = (if (projectFile) projectManager.relativize(shaderHandle) else shaderHandle.path()).replace('\\', '/')
 			val previous = loadedShaders.put(key, handle)
 			val index = metaShaders.indexOf(previous, true)
 			if (index >= 0) metaShaders[index] = handle else metaShaders.add(handle)
@@ -68,7 +70,13 @@ class MetaShaderLibrary {
 	}
 
 	fun newShader(data: GLShaderData): GLShaderHandle? {
-		val newShaderHandle = projectManager.save(INTERNAL_SHADER_PATH + "/" + data.name + META_SHADER_SUFFIX, data)
+		val key = INTERNAL_SHADER_PATH + "/" + data.name + META_SHADER_SUFFIX
+		val root = projectManager.currentProjectRoot
+		require(!root.child(key).exists()) { "A shader named '${data.name}' already exists" }
+		val vertex = root.child(data.vertexFilePath.replace('\\', '/'))
+		val fragment = root.child(data.fragmentFilePath.replace('\\', '/'))
+		if (!vertex.exists() || vertex.isDirectory || !fragment.exists() || fragment.isDirectory) return null
+		val newShaderHandle = projectManager.save(key, data)
 		val loadShader = loadShader(newShaderHandle, true)
 		notifyChanged()
 		return loadShader
@@ -83,10 +91,25 @@ class MetaShaderLibrary {
 		return metaShaders.first()
 	}
 
-	fun getShaderHandle(metaShaderPath: String): GLShaderHandle? {
-		return if (loadedShaders.containsKey(metaShaderPath)) {
-			loadedShaders.get(metaShaderPath)
-		} else null
+	fun getShaderHandle(metaShaderPath: String): GLShaderHandle? = loadedShaders[metaShaderPath.replace('\\', '/')]
+
+	internal fun createPassShader(path: String, inputType: RenderBufferData.IN): MetaGLShader {
+		val handle = getShaderHandle(path) ?: getFirstShader()
+		val shader = when (inputType) {
+			RenderBufferData.IN.GEOMETRY -> MetaGeoShader(handle)
+			RenderBufferData.IN.FULLSCREEN -> MetaFullscreenShader(handle)
+		}
+		try {
+			shader.init()
+		} catch (failure: Throwable) {
+			try {
+				shader.dispose()
+			} catch (cleanupFailure: Throwable) {
+				if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+			}
+			throw failure
+		}
+		return shader
 	}
 
 	fun loadProjectShaders() {

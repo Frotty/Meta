@@ -3,6 +3,7 @@ package de.fatox.meta.desktop
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.GL30
+import com.badlogic.gdx.graphics.glutils.FrameBuffer
 import com.badlogic.gdx.graphics.glutils.GLFrameBuffer
 import com.badlogic.gdx.utils.BufferUtils
 import com.badlogic.gdx.utils.GdxRuntimeException
@@ -20,8 +21,8 @@ private const val MSAA_SAMPLES = 4
 
 class DesktopGraphicsHandler : GraphicsHandler {
 	override fun createTexture(fbo: MultisampleFBO, attachmentSpec: MultisampleFBO.FrameBufferTextureAttachmentSpec): Int {
+		val texture = Gdx.gl.glGenTexture()
 		try {
-			val texture = Gdx.gl.glGenTexture()
 			Gdx.gl.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, texture)
 			GL32.glTexImage2DMultisample(
 				GL32.GL_TEXTURE_2D_MULTISAMPLE,
@@ -32,22 +33,42 @@ class DesktopGraphicsHandler : GraphicsHandler {
 				true
 			)
 			// Note: multisample textures do not accept sampler parameters (filter/wrap); setting them is an error.
-			Gdx.gl.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, 0)
 			return texture
-		} catch (e: Exception) {
+		} catch (e: Throwable) {
+			Gdx.gl.glDeleteTexture(texture)
 			log.error("Failed to create multisample texture for attachment {}", attachmentSpec, e)
 			throw e
+		} finally {
+			Gdx.gl.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, 0)
 		}
 	}
 
 	override fun build(fbo: MultisampleFBO) {
-		val gl = Gdx.gl20
 		fbo.checkValidBuilder()
 
 		if (!MultisampleFBO.defaultFramebufferHandleInitialized) {
 			MultisampleFBO.defaultFramebufferHandleInitialized = true
 			MultisampleFBO.defaultFramebufferHandle = 0
 		}
+		try {
+			fbo.nonMultisampledFbo = buildAttachments(fbo)
+			MultisampleFBO.addManagedFrameBuffer(Gdx.app, fbo)
+		} catch (failure: Throwable) {
+			try {
+				fbo.dispose()
+			} catch (cleanupFailure: Throwable) {
+				if (failure !== cleanupFailure) failure.addSuppressed(cleanupFailure)
+			}
+			throw failure
+		} finally {
+			Gdx.gl20.glBindRenderbuffer(GL20.GL_RENDERBUFFER, 0)
+			Gdx.gl20.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, 0)
+			Gdx.gl20.glBindFramebuffer(GL20.GL_FRAMEBUFFER, MultisampleFBO.defaultFramebufferHandle)
+		}
+	}
+
+	private fun buildAttachments(fbo: MultisampleFBO): FrameBuffer {
+		val gl = Gdx.gl20
 		fbo.framebufferHandle = gl.glGenFramebuffer()
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, fbo.framebufferHandle)
 		val imBuilder = GLFrameBuffer.FrameBufferBuilder(fbo.width, fbo.height)
@@ -170,12 +191,8 @@ class DesktopGraphicsHandler : GraphicsHandler {
 				fbo.depthStencilPackedBufferHandle
 			)
 		}
-		gl.glBindRenderbuffer(GL20.GL_RENDERBUFFER, 0)
-		gl.glBindTexture(GL32.GL_TEXTURE_2D_MULTISAMPLE, 0)
 		fbo.validateFramebufferComplete()
-		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, MultisampleFBO.defaultFramebufferHandle)
-		MultisampleFBO.addManagedFrameBuffer(Gdx.app, fbo)
-		fbo.nonMultisampledFbo = imBuilder.build()
+		return imBuilder.build()
 	}
 
 	private fun MultisampleFBO.checkValidBuilder() {
@@ -202,13 +219,6 @@ class DesktopGraphicsHandler : GraphicsHandler {
 		val gl = Gdx.gl
 		val result = gl.glCheckFramebufferStatus(GL20.GL_FRAMEBUFFER)
 		if (result != GL20.GL_FRAMEBUFFER_COMPLETE) {
-			if (bufferBuilder.hasPackedStencilDepthRenderBuffer) {
-				gl.glDeleteBuffer(depthStencilPackedBufferHandle)
-			} else {
-				if (bufferBuilder.hasDepthRenderBuffer) gl.glDeleteRenderbuffer(depthbufferHandle)
-				if (bufferBuilder.hasStencilRenderBuffer) gl.glDeleteRenderbuffer(stencilbufferHandle)
-			}
-			gl.glDeleteFramebuffer(framebufferHandle)
 			check(result != GL20.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT) { "frame buffer couldn't be constructed: incomplete attachment" }
 			check(result != GL20.GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS) { "frame buffer couldn't be constructed: incomplete dimensions" }
 			check(result != GL20.GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT) { "frame buffer couldn't be constructed: missing attachment" }

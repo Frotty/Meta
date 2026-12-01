@@ -8,6 +8,7 @@ import de.fatox.meta.api.model.AssetDiscovererData
 import de.fatox.meta.api.ui.metaGet
 import de.fatox.meta.ide.AssetDiscoverer
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.ui.FolderListAdapter
 import de.fatox.meta.ui.components.MetaIconTextButton
 import de.fatox.meta.ui.components.MetaListView
@@ -104,8 +105,9 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 
 	private fun refreshFolderView() {
 		adapter!!.clear()
-		if (assetDiscoverer.currentFolder!!.path() != assetDiscoverer.root!!.path()) {
-			adapter!!.add(object : FolderModel(assetDiscoverer.currentFolder!!.parent()) {
+		val current = assetDiscoverer.currentFolder
+		if (current != null && current != assetDiscoverer.root) {
+			adapter!!.add(object : FolderModel(current.parent()) {
 				override fun toString(): String {
 					return "../"
 				}
@@ -123,11 +125,22 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 		refreshFolderView()
 	}
 
+	override fun onShown() {
+		super.onShown()
+		reactiveScope.subscribe(assetDiscoverer.changes, ::refresh)
+		refresh()
+	}
+
 	fun enableSelectionMode(selectListener: SelectListener) {
-		val currentStage = stage ?: return
+		requestSelection(selectListener)
+	}
+
+	internal fun requestSelection(selectListener: SelectListener): Disposable? {
+		val currentStage = stage ?: return null
 		toFront()
 		currentStage.keyboardFocus = this
 		listener = selectListener
+		return Disposable { if (listener === selectListener) listener = null }
 	}
 
 	override fun onRemovedFromStage() {
@@ -141,8 +154,8 @@ class AssetDiscovererWindow : MetaWindow("Asset Discoverer", true, true) {
 
 	init {
 		setSize(500f, 200f)
-		loadLastFolder()
 		setup()
+		loadLastFolder()
 		refresh()
 	}
 }
