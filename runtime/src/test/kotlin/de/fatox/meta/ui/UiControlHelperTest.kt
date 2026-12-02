@@ -627,6 +627,86 @@ internal class UiControlHelperTest {
 	}
 
 	@Test
+	fun `directional navigation stays in its column until a horizontal move`() {
+		val sidebarTop = button(0f, 160f)
+		val sidebarBottom = button(0f, 0f)
+		val header = button(55f, 260f)
+		val contentTop = button(55f, 120f)
+		val contentBottom = button(55f, 40f)
+		val menu = object : Group(), MetaNavigationScope {
+			override val navigationExits = setOf(MetaUiAction.NAVIGATE_LEFT)
+		}.apply {
+			addActor(object : Group(), MetaNavigationScope {
+				override val navigationExits = setOf(MetaUiAction.NAVIGATE_RIGHT)
+			}.apply {
+				addActor(sidebarTop)
+				addActor(sidebarBottom)
+			})
+			addActor(testRoot().apply {
+				addActor(contentTop)
+				addActor(contentBottom)
+			})
+			addActor(header)
+		}
+		stage.addActor(menu)
+		helper.focusFirstIn(menu, sidebarTop)
+
+		fun press(action: MetaUiAction, expected: Actor) {
+			val key = MetaUiControllerKeys.keyFor(MetaPlayer.ONE, action, bindings)
+			input.keyDown(key)
+			input.keyUp(key)
+			assertSame(expected, helper.focusedActor.value, "Focus after $action")
+		}
+
+		press(MetaUiAction.NAVIGATE_DOWN, sidebarBottom)
+		press(MetaUiAction.NAVIGATE_DOWN, sidebarBottom)
+		press(MetaUiAction.NAVIGATE_UP, sidebarTop)
+		press(MetaUiAction.NAVIGATE_RIGHT, contentTop)
+		press(MetaUiAction.NAVIGATE_UP, header)
+		press(MetaUiAction.NAVIGATE_DOWN, contentTop)
+		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
+		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
+		press(MetaUiAction.NAVIGATE_LEFT, sidebarBottom)
+	}
+
+	@Test
+	fun `horizontal navigation crosses a gap within the active group before leaving it`() {
+		val first = button(80f, 0f)
+		val last = button(350f, 0f)
+		val aboveGap = button(150f, 24f)
+		val outsideLeft = button(0f, 0f)
+		val outsideRight = button(420f, 0f)
+		val root = testRoot().apply {
+			addActor(object : Group(), MetaNavigationScope {
+				override val navigationExits = setOf(MetaUiAction.NAVIGATE_RIGHT)
+			}.apply {
+				addActor(first)
+				addActor(last)
+			})
+			addActor(object : Group(), MetaNavigationScope {}.apply {
+				addActor(aboveGap)
+				addActor(outsideLeft)
+				addActor(outsideRight)
+			})
+		}
+		stage.addActor(root)
+		helper.focusFirstIn(root, first)
+
+		fun press(action: MetaUiAction, expected: Actor) {
+			val key = MetaUiControllerKeys.keyFor(MetaPlayer.ONE, action, bindings)
+			input.keyDown(key)
+			input.keyUp(key)
+			assertSame(expected, helper.focusedActor.value, "Focus after $action")
+		}
+
+		press(MetaUiAction.NAVIGATE_RIGHT, last)
+		press(MetaUiAction.NAVIGATE_LEFT, first)
+		press(MetaUiAction.NAVIGATE_LEFT, first)
+		press(MetaUiAction.NAVIGATE_RIGHT, last)
+		press(MetaUiAction.NAVIGATE_RIGHT, outsideRight)
+	}
+
+	@Test
 	fun `focusFirstIn scopes navigation to the requested root`() {
 		val background = button(0f, 120f)
 		val scopedRoot = testRoot()
