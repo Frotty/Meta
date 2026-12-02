@@ -519,13 +519,7 @@ class UiControlHelper @JvmOverloads constructor(
 		if (!activated || !canMove) return
 		ensureModalSelection()
 		if (canFocus(selectedActor) && (selectedActor as? MetaUiActionHandler)?.handleMetaUiAction(action) == true) return
-		selectedActor = when (action) {
-			MetaUiAction.NAVIGATE_UP -> getNextY(up = true)
-			MetaUiAction.NAVIGATE_DOWN -> getNextY(up = false)
-			MetaUiAction.NAVIGATE_LEFT -> getNextX(left = true)
-			MetaUiAction.NAVIGATE_RIGHT -> getNextX(left = false)
-			else -> selectedActor
-		}
+		selectedActor = findNavigationTarget(action)
 	}
 
 	private fun isNavigationAction(action: MetaUiAction): Boolean =
@@ -604,15 +598,30 @@ class UiControlHelper @JvmOverloads constructor(
 	// POTENTIAL TARGETS
 	// --------------------------------------------------------------
 
-	private fun possibleTargets(vertical: Boolean): Array<Actor> {
-		targets.clear()
-
+	private fun findNavigationTarget(action: MetaUiAction): Actor {
 		val scopedRoot = selectedActor.enclosingDialog()
 			?: focusedRoot?.takeIf { selectedActor.isDescendantOf(it) }
 			?: modalRoot
-		val root = if (vertical) verticalNavigationRoot(scopedRoot) else scopedRoot
+		val scope = navigationScope(scopedRoot)
+		if (scope is MetaNavigationScope) {
+			val next = nextInDirection(action, collectNavigationTargets(scope, skipNestedScopes = true))
+			if (next !== selectedActor || action !in scope.navigationExits) return next
+		}
+		return nextInDirection(action, collectNavigationTargets(scopedRoot))
+	}
+
+	private fun nextInDirection(action: MetaUiAction, candidates: Array<Actor>): Actor = when (action) {
+		MetaUiAction.NAVIGATE_UP -> getNextY(candidates, up = true)
+		MetaUiAction.NAVIGATE_DOWN -> getNextY(candidates, up = false)
+		MetaUiAction.NAVIGATE_LEFT -> getNextX(candidates, left = true)
+		MetaUiAction.NAVIGATE_RIGHT -> getNextX(candidates, left = false)
+		else -> selectedActor
+	}
+
+	private fun collectNavigationTargets(root: Group?, skipNestedScopes: Boolean = false): Array<Actor> {
+		targets.clear()
 		if (root != null) {
-			targetsInGroup(root, skipNestedScopes = vertical && root is MetaVerticalNavigationScope)
+			targetsInGroup(root, skipNestedScopes)
 			return targets
 		}
 
@@ -624,21 +633,21 @@ class UiControlHelper @JvmOverloads constructor(
 		return targets
 	}
 
-	private fun verticalNavigationRoot(scopedRoot: Group?): Group? {
-		if (scopedRoot != null && !selectedActor.isDescendantOf(scopedRoot)) return scopedRoot
+	private fun navigationScope(scopedRoot: Group?): Group? {
+		if (scopedRoot != null && !selectedActor.isDescendantOf(scopedRoot)) return null
 		var ancestor = selectedActor.parent
 		while (ancestor != null) {
-			if (ancestor is MetaVerticalNavigationScope) return ancestor
+			if (ancestor is MetaNavigationScope) return ancestor
 			if (ancestor === scopedRoot) break
 			ancestor = ancestor.parent
 		}
-		return scopedRoot
+		return null
 	}
 
 	private fun targetsInGroup(group: Group, skipNestedScopes: Boolean = false) {
 		for (index in 0 until group.children.size) {
 			val actor = group.children[index]
-			if (actor.isVisible && !(skipNestedScopes && actor is MetaVerticalNavigationScope)) {
+			if (actor.isVisible && !(skipNestedScopes && actor is MetaNavigationScope)) {
 				if (actor != selectedActor && isNavigable(actor) && !targets.contains(actor, true)) {
 					targets.add(actor)
 				} else if (actor is Group) {
@@ -706,9 +715,7 @@ class UiControlHelper @JvmOverloads constructor(
 	 * Among those filtered, we pick the smallest Euclidean distance between the "side center"
 	 * of the current actor and the "opposite side center" of the candidate.
 	 */
-	private fun getNextX(left: Boolean): Actor {
-		val candidates = possibleTargets(vertical = false)
-
+	private fun getNextX(candidates: Array<Actor>, left: Boolean): Actor {
 		// Determine which side is relevant
 		val currRight = selectedActor.rightEdgeOnStage()
 		val currLeft = selectedActor.leftEdgeOnStage()
@@ -755,9 +762,7 @@ class UiControlHelper @JvmOverloads constructor(
 	 * or "bottomEdgeCenter" of the current actor and the corresponding "bottomEdgeCenter" or
 	 * "topEdgeCenter" of the candidate.
 	 */
-	private fun getNextY(up: Boolean): Actor {
-		val candidates = possibleTargets(vertical = true)
-
+	private fun getNextY(candidates: Array<Actor>, up: Boolean): Actor {
 		val currTop = selectedActor.topEdgeOnStage()
 		val currBottom = selectedActor.bottomEdgeOnStage()
 
