@@ -11,11 +11,13 @@ import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.addScreenKeyListener
 import de.fatox.meta.api.extensions.onClick
 import de.fatox.meta.injection.MetaInject.Companion.inject
+import de.fatox.meta.input.MetaControllerCaptureTest.FakeController
 import de.fatox.meta.input.MetaControllerListener
 import de.fatox.meta.input.MetaInput
 import de.fatox.meta.input.MetaPlayer
 import de.fatox.meta.input.MetaUiAction
 import de.fatox.meta.input.MetaUiInputBindings
+import de.fatox.meta.input.MetaUiInputProfiles
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.RecordingUiManager
 import de.fatox.meta.ui.UiControlHelper
@@ -164,6 +166,58 @@ class MetaTransientControllerNavigationTest {
 			assertTrue(closed)
 		} finally {
 			release()
+		}
+	}
+
+	@Test
+	fun `a rebound pad Back releases a popup editor then restores its opener without moving seat two`() {
+		val profiles = inject<MetaUiInputProfiles>()
+		val playerTwo = MetaPlayer(1)
+		val second = UiControlHelper(playerTwo, profiles[playerTwo].apply { resetControllerDefaults() })
+		val firstPad = FakeController()
+		val secondPad = FakeController()
+		val backButton = 8
+		profiles[MetaPlayer.ONE].setControllerButtonCodes(MetaUiAction.BACK, backButton)
+		MetaControllerListener.assignPlayer(secondPad, playerTwo)
+		controller.addGlobalInputProcessor(stage)
+		val origin = MetaTextButton("Rename").apply { setBounds(0f, 160f, 120f, 42f) }
+		val top = MetaTextButton("Top").apply { setBounds(240f, 160f, 120f, 42f) }
+		val bottom = MetaTextButton("Bottom").apply { setBounds(240f, 90f, 120f, 42f) }
+		val otherPanel = MetaTable().apply {
+			addActor(top)
+			addActor(bottom)
+		}
+		val field = MetaTextField()
+		val popup = MetaTable().apply { add(field) }
+		stage.addActor(origin)
+		stage.addActor(otherPanel)
+		stage.addActor(popup)
+		focus.focusFirstIn(stage.root, origin)
+		second.focusFirstIn(otherPanel, top)
+		var closes = 0
+		val release = focus.focusTransientControls(popup) { closes++ }
+		try {
+			val downButton = secondPad.getMapping().buttonDpadDown
+			MetaControllerListener.buttonDown(secondPad, downButton)
+			MetaControllerListener.buttonUp(secondPad, downButton)
+			assertSame(bottom, second.selectedActor)
+			assertSame(field, focus.selectedActor)
+			stage.keyboardFocus = field
+			MetaControllerListener.buttonDown(firstPad, backButton)
+			MetaControllerListener.buttonUp(firstPad, backButton)
+			assertEquals(null, stage.keyboardFocus)
+			assertEquals(0, closes)
+			MetaControllerListener.buttonDown(firstPad, backButton)
+			MetaControllerListener.buttonUp(firstPad, backButton)
+			assertEquals(1, closes)
+			release()
+			assertSame(origin, focus.selectedActor)
+			assertSame(bottom, second.selectedActor)
+		} finally {
+			release()
+			MetaControllerListener.disconnected(firstPad)
+			MetaControllerListener.disconnected(secondPad)
+			second.dispose()
 		}
 	}
 

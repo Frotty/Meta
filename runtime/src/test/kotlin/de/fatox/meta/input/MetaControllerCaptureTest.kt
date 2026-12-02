@@ -32,15 +32,6 @@ internal class MetaControllerCaptureTest {
 	private lateinit var input: RecordingInput
 	private lateinit var controller: FakeController
 
-	/**
-	 * One instance for the whole class, reset per test rather than replaced.
-	 *
-	 * [MetaControllerListener] is an `object` and resolves its bindings through `lazyInject`, which is
-	 * `lazy { inject() }` - so it latches onto whichever instance is in the graph the first time it looks and keeps
-	 * it for the rest of the run. Registering a fresh one per test looked like isolation and was not: every test
-	 * after the first mutated an instance the listener had already stopped reading, and the suite only passed because
-	 * the first test happened to leave the shared instance in the state the others also wanted.
-	 */
 	private val bindings = MetaUiInputBindings()
 	private val profiles = MetaUiInputProfiles()
 
@@ -74,6 +65,41 @@ internal class MetaControllerCaptureTest {
 	private fun clearCapture() {
 		MetaControllerListener.clearCaptures()
 		assertFalse(MetaControllerListener.capturing, "a capture outlived the test that started it")
+	}
+
+	@Test
+	fun `a replacement input uses its own primary and secondary controller bindings`() {
+		val two = MetaPlayer(1)
+		val second = FakeController()
+		profiles[two].resetControllerDefaults()
+		MetaControllerListener.assignPlayer(second, two)
+		val confirm = controller.getMapping().buttonA
+		MetaControllerListener.buttonDown(controller, confirm)
+		MetaControllerListener.buttonUp(controller, confirm)
+		MetaControllerListener.buttonDown(second, confirm)
+		MetaControllerListener.buttonUp(second, confirm)
+		assertEquals(listOf(Input.Keys.ENTER, MetaUiControllerKeys.keyFor(two, MetaUiAction.CONFIRM, profiles[two])), input.keysDown)
+
+		val primaryBack = 8
+		val secondaryBack = 9
+		val nextBindings = MetaUiInputBindings().apply { setControllerButtonCodes(MetaUiAction.BACK, primaryBack) }
+		val nextProfiles = MetaUiInputProfiles()
+		nextProfiles[two].setControllerButtonCodes(MetaUiAction.BACK, secondaryBack)
+		global(clear = true) {
+			singleton(nextBindings)
+			singleton(nextProfiles)
+		}
+		val replacement = RecordingInput()
+		MetaControllerListener.metaInput = replacement
+		try {
+			MetaControllerListener.buttonDown(controller, primaryBack)
+			MetaControllerListener.buttonUp(controller, primaryBack)
+			MetaControllerListener.buttonDown(second, secondaryBack)
+			MetaControllerListener.buttonUp(second, secondaryBack)
+			assertEquals(listOf(Input.Keys.ESCAPE, MetaUiControllerKeys.keyFor(two, MetaUiAction.BACK, nextProfiles[two])), replacement.keysDown)
+		} finally {
+			MetaControllerListener.disconnected(second)
+		}
 	}
 
 	@Test
@@ -727,7 +753,7 @@ internal class MetaControllerCaptureTest {
 		override fun scrolled(amountX: Float, amountY: Float): Boolean = false
 	}
 
-	private class FakeController : Controller {
+	internal class FakeController : Controller {
 		val axes = FloatArray(8)
 		private val mapping = FakeMapping()
 

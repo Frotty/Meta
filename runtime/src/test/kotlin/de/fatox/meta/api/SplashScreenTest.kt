@@ -292,6 +292,34 @@ internal class SplashScreenTest {
 	}
 
 	@Test
+	fun `replacing a splash from its first fade out callback only completes the replacement`() {
+		val events = mutableListOf<String>()
+		val replacement = SplashScreen(onLoaded = { events.add("replacement loaded") })
+		lateinit var original: SplashScreen
+		original = SplashScreen(SplashCallbacks(
+			beforeFadeOut = {
+				events.add("replace")
+				original.hide()
+				replacement.show()
+			},
+			onLoaded = { events.add("original loaded") },
+		))
+		try {
+			original.show()
+			assertTrue(original.runUntil { events.isNotEmpty() } > 0)
+			assertTrue(replacement.runUntil { events.size > 1 } > 0)
+			repeat(30) {
+				original.render(frameSeconds)
+				replacement.render(frameSeconds)
+			}
+			assertEquals(listOf("replace", "replacement loaded"), events)
+		} finally {
+			original.dispose()
+			replacement.dispose()
+		}
+	}
+
+	@Test
 	fun `screen changes are unthrottled when nothing owns the screens`() {
 		// The throttle exists to stop Meta swapping screens twice in one frame. With no
 		// application there is nothing to throttle, and the splash waits on this to leave
