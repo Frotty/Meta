@@ -604,28 +604,36 @@ class UiControlHelper @JvmOverloads constructor(
 	// POTENTIAL TARGETS
 	// --------------------------------------------------------------
 
-	/**
-	 * All potential Buttons/SelectBoxes in the same parent lineage as selectedActor.
-	 */
-	private val possibleTargets: Array<Actor>
-		get() {
-			targets.clear()
+	private fun possibleTargets(vertical: Boolean): Array<Actor> {
+		targets.clear()
 
-			val scopedRoot = selectedActor.enclosingDialog()
-				?: focusedRoot?.takeIf { selectedActor.isDescendantOf(it) }
-				?: modalRoot
-			if (scopedRoot != null) {
-				targetsInGroup(scopedRoot)
-				return targets
-			}
-
-			var rootGroup = selectedActor.parent ?: selectedActor as? Group ?: return targets
-			while (true) {
-				targetsInGroup(rootGroup)
-				rootGroup = rootGroup.parent ?: break
-			}
+		val scopedRoot = selectedActor.enclosingDialog()
+			?: focusedRoot?.takeIf { selectedActor.isDescendantOf(it) }
+			?: modalRoot
+		val root = if (vertical) verticalNavigationRoot(scopedRoot) else scopedRoot
+		if (root != null) {
+			targetsInGroup(root)
 			return targets
 		}
+
+		var rootGroup = selectedActor.parent ?: selectedActor as? Group ?: return targets
+		while (true) {
+			targetsInGroup(rootGroup)
+			rootGroup = rootGroup.parent ?: break
+		}
+		return targets
+	}
+
+	private fun verticalNavigationRoot(scopedRoot: Group?): Group? {
+		if (scopedRoot != null && !selectedActor.isDescendantOf(scopedRoot)) return scopedRoot
+		var ancestor = selectedActor.parent
+		while (ancestor != null) {
+			if (ancestor is MetaVerticalNavigationScope) return ancestor
+			if (ancestor === scopedRoot) break
+			ancestor = ancestor.parent
+		}
+		return scopedRoot
+	}
 
 	private fun targetsInGroup(group: Group) {
 		for (index in 0 until group.children.size) {
@@ -699,7 +707,7 @@ class UiControlHelper @JvmOverloads constructor(
 	 * of the current actor and the "opposite side center" of the candidate.
 	 */
 	private fun getNextX(left: Boolean): Actor {
-		val candidates = possibleTargets
+		val candidates = possibleTargets(vertical = false)
 
 		// Determine which side is relevant
 		val currRight = selectedActor.rightEdgeOnStage()
@@ -748,7 +756,7 @@ class UiControlHelper @JvmOverloads constructor(
 	 * "topEdgeCenter" of the candidate.
 	 */
 	private fun getNextY(up: Boolean): Actor {
-		val candidates = possibleTargets
+		val candidates = possibleTargets(vertical = true)
 
 		val currTop = selectedActor.topEdgeOnStage()
 		val currBottom = selectedActor.bottomEdgeOnStage()

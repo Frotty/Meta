@@ -627,6 +627,42 @@ internal class UiControlHelperTest {
 	}
 
 	@Test
+	fun `directional navigation stays in its column until a horizontal move`() {
+		val sidebarTop = button(0f, 160f)
+		val sidebarBottom = button(0f, 0f)
+		val contentTop = button(55f, 120f)
+		val contentBottom = button(55f, 40f)
+		val menu = testRoot().apply {
+			addActor(object : Group(), MetaVerticalNavigationScope {}.apply {
+				addActor(sidebarTop)
+				addActor(sidebarBottom)
+			})
+			addActor(object : Group(), MetaVerticalNavigationScope {}.apply {
+				addActor(contentTop)
+				addActor(contentBottom)
+			})
+		}
+		stage.addActor(menu)
+		helper.focusFirstIn(menu, sidebarTop)
+
+		fun press(action: MetaUiAction, expected: Actor) {
+			val key = MetaUiControllerKeys.keyFor(MetaPlayer.ONE, action, bindings)
+			input.keyDown(key)
+			input.keyUp(key)
+			assertSame(expected, helper.focusedActor.value, "Focus after $action")
+		}
+
+		press(MetaUiAction.NAVIGATE_DOWN, sidebarBottom)
+		press(MetaUiAction.NAVIGATE_DOWN, sidebarBottom)
+		press(MetaUiAction.NAVIGATE_UP, sidebarTop)
+		press(MetaUiAction.NAVIGATE_RIGHT, contentTop)
+		press(MetaUiAction.NAVIGATE_UP, contentTop)
+		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
+		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
+		press(MetaUiAction.NAVIGATE_LEFT, sidebarBottom)
+	}
+
+	@Test
 	fun `focusFirstIn scopes navigation to the requested root`() {
 		val background = button(0f, 120f)
 		val scopedRoot = testRoot()
