@@ -612,7 +612,7 @@ class UiControlHelper @JvmOverloads constructor(
 			?: modalRoot
 		val root = if (vertical) verticalNavigationRoot(scopedRoot) else scopedRoot
 		if (root != null) {
-			targetsInGroup(root)
+			targetsInGroup(root, skipNestedScopes = vertical && root is MetaVerticalNavigationScope)
 			return targets
 		}
 
@@ -635,14 +635,14 @@ class UiControlHelper @JvmOverloads constructor(
 		return scopedRoot
 	}
 
-	private fun targetsInGroup(group: Group) {
+	private fun targetsInGroup(group: Group, skipNestedScopes: Boolean = false) {
 		for (index in 0 until group.children.size) {
 			val actor = group.children[index]
-			if (actor.isVisible) {
+			if (actor.isVisible && !(skipNestedScopes && actor is MetaVerticalNavigationScope)) {
 				if (actor != selectedActor && isNavigable(actor) && !targets.contains(actor, true)) {
 					targets.add(actor)
 				} else if (actor is Group) {
-					targetsInGroup(actor)
+					targetsInGroup(actor, skipNestedScopes)
 				}
 			}
 		}

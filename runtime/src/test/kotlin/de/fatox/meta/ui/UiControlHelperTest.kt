@@ -630,17 +630,19 @@ internal class UiControlHelperTest {
 	fun `directional navigation stays in its column until a horizontal move`() {
 		val sidebarTop = button(0f, 160f)
 		val sidebarBottom = button(0f, 0f)
+		val header = button(55f, 260f)
 		val contentTop = button(55f, 120f)
 		val contentBottom = button(55f, 40f)
-		val menu = testRoot().apply {
+		val menu = object : Group(), MetaVerticalNavigationScope {}.apply {
 			addActor(object : Group(), MetaVerticalNavigationScope {}.apply {
 				addActor(sidebarTop)
 				addActor(sidebarBottom)
 			})
-			addActor(object : Group(), MetaVerticalNavigationScope {}.apply {
+			addActor(testRoot().apply {
 				addActor(contentTop)
 				addActor(contentBottom)
 			})
+			addActor(header)
 		}
 		stage.addActor(menu)
 		helper.focusFirstIn(menu, sidebarTop)
@@ -656,7 +658,8 @@ internal class UiControlHelperTest {
 		press(MetaUiAction.NAVIGATE_DOWN, sidebarBottom)
 		press(MetaUiAction.NAVIGATE_UP, sidebarTop)
 		press(MetaUiAction.NAVIGATE_RIGHT, contentTop)
-		press(MetaUiAction.NAVIGATE_UP, contentTop)
+		press(MetaUiAction.NAVIGATE_UP, header)
+		press(MetaUiAction.NAVIGATE_DOWN, contentTop)
 		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
 		press(MetaUiAction.NAVIGATE_DOWN, contentBottom)
 		press(MetaUiAction.NAVIGATE_LEFT, sidebarBottom)
