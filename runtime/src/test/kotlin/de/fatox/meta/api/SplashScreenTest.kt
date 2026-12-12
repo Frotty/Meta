@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -249,6 +251,44 @@ internal class SplashScreenTest {
 			constructedOn[0],
 			"the font provider was built on the worker instead of the thread that started it",
 		)
+	}
+
+	@Test
+	fun `failed preparation reports the original error without preopening faces against an incomplete index`() {
+		val worker = AtomicReference<Thread>()
+		val started = CountDownLatch(1)
+		val failure = IllegalStateException("Indexing failed")
+		var facesOpened = false
+		MetaHeadlessUi.dispose()
+		MetaHeadlessUi.install(
+			installSkinDefaults = false,
+			fontProvider = {
+				object : FontProvider by MetaFontProvider() {
+					override fun prepareFaces() { facesOpened = true }
+				}
+			},
+		)
+		MetaInject.global { singleton { SpriteBatch() } }
+		val splash = SplashScreen(SplashCallbacks(
+			prepareAssets = {
+				worker.set(Thread.currentThread())
+				started.countDown()
+				throw failure
+			},
+			queueAssets = { error("Queued after failed preparation") },
+			onLoaded = { error("Loaded after failed preparation") },
+		), SplashPresentation(transition = SplashTransitionConfiguration(fadeInDuration = frameSeconds)))
+		try {
+			splash.show()
+			splash.render(frameSeconds)
+			assertTrue(started.await(5, TimeUnit.SECONDS))
+			worker.get().join(5000)
+			assertFalse(worker.get().isAlive)
+			assertSame(failure, assertFailsWith<IllegalStateException> { splash.render(frameSeconds) })
+			assertFalse(facesOpened)
+		} finally {
+			splash.dispose()
+		}
 	}
 
 	@Test

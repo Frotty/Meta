@@ -595,8 +595,9 @@ class SplashScreen private constructor(
 				if (assetPreparation == null) enterPhase(SplashPhase.QUEUEING) else startPreparation()
 			}
 			SplashPhase.PREPARING -> {
-				preparationFailure?.let { throw it }
 				if (preparationComplete) {
+					// Observe completion first. The worker can publish both failure and completion between reads.
+					preparationFailure?.let { throw it }
 					if (assetQueue == null) enterPhase(SplashPhase.UI_LOADING) else enterPhase(SplashPhase.LOADING)
 				}
 			}
@@ -649,6 +650,7 @@ class SplashScreen private constructor(
 				if (!disposed) assetQueue?.task?.invoke()
 			} catch (failure: Throwable) {
 				if (!disposed) preparationFailure = failure
+				return@Thread // The asset index may be incomplete, so skip face preparation too.
 			} finally {
 				preparationComplete = true
 			}

@@ -164,6 +164,7 @@ class XpkArchive internal constructor(
 	 */
 	internal fun childrenOf(path: String): kotlin.Array<FileHandle> {
 		val prefix = if (path.isEmpty()) "" else "${assetPathKey(normalisedPath(path))}/"
+		val depth = prefix.count { it == '/' }
 		val children = Array<FileHandle>()
 		val seenDirectories = ObjectSet<String>()
 
@@ -176,7 +177,11 @@ class XpkArchive internal constructor(
 			if (separator < 0) {
 				children.add(candidate)
 			} else if (seenDirectories.add(remainder.substring(0, separator))) {
-				children.add(resolve(candidate.path().substring(0, prefix.length + separator)))
+				// Lowercasing can expand a character (İ), so key offsets cannot slice the original path.
+				val original = candidate.path()
+				var end = original.indexOf('/')
+				for (level in 0 until depth) end = original.indexOf('/', end + 1)
+				children.add(resolve(original.substring(0, end)))
 			}
 		}
 

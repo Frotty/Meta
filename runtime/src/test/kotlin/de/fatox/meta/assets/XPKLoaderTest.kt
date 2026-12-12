@@ -27,6 +27,24 @@ import kotlin.test.fail
 
 class XPKLoaderTest {
 	@Test
+	fun `archive directory listing preserves paths whose lowercase spelling is longer`() {
+		withArchive(mapOf("İzmir/İç/asset.png" to byteArrayOf(1))) { file, _ ->
+			val archive = XPKLoader.open(file)
+			try {
+				val entry = archive.entries[0]
+				val root = entry.parent().parent().parent()
+				val city = root.list().single()
+				assertEquals("İzmir", city.name())
+				val folder = city.list().single()
+				assertEquals("İç", folder.name())
+				assertSame(entry, folder.list().single())
+			} finally {
+				archive.dispose()
+			}
+		}
+	}
+
+	@Test
 	fun `a rejected pack leaves no entries registered and can be retried`(@TempDir directory: File) {
 		GdxTestEnvironment.ensure()
 		val root = FileHandle(directory)

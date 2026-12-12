@@ -383,9 +383,18 @@ class MetaAssetProvider : AssetProvider {
 		return asset
 	}
 
+	private inline fun finishBlockingLoad(action: () -> Unit) {
+		// libGDX can finish an atlas before a later request fails. Its pages still need their pixels,
+		// and a caller recovering from the failure may draw it without another update().
+		try {
+			loadWithRecovery(action)
+		} finally {
+			finishReadyAssets()
+		}
+	}
+
 	private fun finishReadyAssets() {
 		stagedTextureUploads.finish()
-		// A synchronous load can also complete assets queued ahead of the requested one.
 		finalizeLoadedAssets(pendingFinalization.size)
 		if (!isLoadPhaseActive()) releaseArchiveCaches()
 	}
@@ -413,8 +422,7 @@ class MetaAssetProvider : AssetProvider {
 			else -> {
 				load(fileName, type)
 				val resolvedName = cachedFile?.path() ?: fileName
-				loadWithRecovery { assetManager.finishLoadingAsset<Any>(resolvedName) }
-				finishReadyAssets()
+				finishBlockingLoad { assetManager.finishLoadingAsset<Any>(resolvedName) }
 				getResource(fileName, type)
 			}
 		} ?: throw GdxRuntimeException("Resource not found: $fileName")
@@ -425,11 +433,20 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	override fun finish() {
-		loadWithRecovery { assetManager.finishLoading() }
-		finishReadyAssets()
+		finishBlockingLoad { assetManager.finishLoading() }
 	}
 
 	override fun dispose() {
+		// AssetManager drains the active task during disposal. Its worker still needs the indexed files
+		// and archives, and loadSync may enqueue one last set of native pixmaps.
+		try {
+			assetManager.dispose()
+		} finally {
+			disposeProviderResources()
+		}
+	}
+
+	private fun disposeProviderResources() {
 		stagedTextureUploads.dispose()
 		pendingFinalization.clear()
 		atlasCache.clear()
@@ -442,7 +459,6 @@ class MetaAssetProvider : AssetProvider {
 		for (index in 0 until v2Archives.size) v2Archives[index].dispose()
 		v2Archives.clear()
 		registeredPackPaths.clear()
-		assetManager.dispose()
 	}
 
 	override fun loadAnimationFrames(baseName: String, frames: Int): Array<out TextureRegion> {

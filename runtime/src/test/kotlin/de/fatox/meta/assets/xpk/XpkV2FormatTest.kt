@@ -1,6 +1,7 @@
 package de.fatox.meta.assets.xpk
 
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.utils.GdxRuntimeException
 import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
@@ -17,6 +18,17 @@ import kotlin.test.assertTrue
 private const val TOC_CHECKSUM_OFFSET = 8 + 4 + 4 + 4 + 2 + 2
 
 class XpkV2FormatTest {
+	@Test
+	fun `a missing atlas page cannot fall through to a bundled resource`() {
+		withArchive(mapOf("icons.atlas" to byteArrayOf(1))) { archive ->
+			val atlas = checkNotNull(archive.find("icons.atlas"))
+			val missing = atlas.parent().child("meta-icon-error.png")
+			assertTrue(!missing.exists())
+			assertFailsWith<GdxRuntimeException> { missing.readBytes() }
+			assertContentEquals(atlas.readBytes(), missing.sibling("icons.atlas").readBytes())
+		}
+	}
+
 	@Test
 	fun `round trips every entry`() {
 		val contents = sampleContents()
