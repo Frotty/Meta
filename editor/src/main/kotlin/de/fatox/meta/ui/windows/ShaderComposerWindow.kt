@@ -25,7 +25,7 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 	private val shaderComposer: MetaShaderComposer by lazyInject()
 	private val uiControlHelper: UiControlHelper by lazyInject()
 
-	private lateinit var renderSelectbox: MetaSelectBox<String>
+	private lateinit var renderSelectbox: MetaSelectBox<ShaderComposition>
 	private lateinit var bufferTable: MetaTable
 	private lateinit var addButton: MetaImageButton
 	private var refreshingSelection = false
@@ -57,9 +57,8 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 		renderSelectbox.addListener(object : ChangeListener() {
 			override fun changed(event: ChangeEvent, actor: Actor) {
 				if (refreshingSelection) return
-				val name = renderSelectbox.selected ?: return
-				val selectedComp = shaderComposer.getComposition(name)
-				if (selectedComp != null && shaderComposer.currentComposition != selectedComp) {
+				val selectedComp = renderSelectbox.selected ?: return
+				if (shaderComposer.currentComposition !== selectedComp) {
 					shaderComposer.currentComposition = selectedComp
 				}
 			}
@@ -103,22 +102,20 @@ class ShaderComposerWindow : MetaWindow("Shader Composer", true, true) {
 
 	fun addComposition(shaderComposition: ShaderComposition) {
 		val items = Array(renderSelectbox.items)
-		items.add(shaderComposition.data.name)
+		items.add(shaderComposition)
 		renderSelectbox.items = items
-		renderSelectbox.selected = shaderComposition.data.name
+		renderSelectbox.selected = shaderComposition
 
 		loadComposition(shaderComposition)
 	}
 
 	private fun refreshCompositions() {
 		val compositions = shaderComposer.compositions
-		val items = Array<String>(compositions.size)
-		for (index in 0 until compositions.size) items.add(compositions[index].data.name)
 		val selected = shaderComposer.currentComposition
 		refreshingSelection = true
 		try {
-			renderSelectbox.items = items
-			if (selected != null) renderSelectbox.selected = selected.data.name
+			renderSelectbox.items = compositions
+			if (selected != null) renderSelectbox.selected = selected
 		} finally {
 			refreshingSelection = false
 		}

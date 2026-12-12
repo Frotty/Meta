@@ -20,6 +20,11 @@ private const val INTERNAL_SHADER_PATH = "meta/shaders"
 private const val DEFAULT_SHADER_PATH = "shaders/Default.msh"
 private val log = MetaLoggerFactory.logger {}
 
+// Project loading discovers shaders and compositions directly in their respective folders.
+internal fun requireShaderFileName(name: String) {
+	require(name.isNotBlank() && '/' !in name && '\\' !in name) { "Enter a file name without folder separators" }
+}
+
 class MetaShaderLibrary {
 	private val projectManager: ProjectManager by lazyInject()
 	private val json: Json by lazyInject()
@@ -72,6 +77,7 @@ class MetaShaderLibrary {
 	}
 
 	fun newShader(data: GLShaderData): GLShaderHandle? {
+		requireShaderFileName(data.name)
 		val key = INTERNAL_SHADER_PATH + "/" + data.name + META_SHADER_SUFFIX
 		val root = projectManager.currentProjectRoot
 		require(!root.child(key).exists()) { "A shader named '${data.name}' already exists" }

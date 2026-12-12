@@ -24,7 +24,7 @@ class SceneOptionsWindow : MetaWindow("Scene Options", true, true) {
 	private var updatingOptions = false
 
 	private class CompositionChoice(val composition: ShaderComposition?) {
-		override fun toString(): String = composition?.data?.name ?: "None"
+		override fun toString(): String = composition?.toString() ?: "None"
 	}
 
 	init {

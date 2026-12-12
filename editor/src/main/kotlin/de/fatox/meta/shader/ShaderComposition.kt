@@ -13,6 +13,8 @@ import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 class ShaderComposition(val compositionHandle: FileHandle, var data: MetaShaderCompData) {
 	private val shaderLibrary: MetaShaderLibrary by lazyInject()
 	private val projectManager: ProjectManager by lazyInject()
+	// The file name distinguishes copies with identical metadata in both composition selectors.
+	private val fileName = compositionHandle.nameWithoutExtension()
 
 	private val log = MetaLoggerFactory.logger {  }
 
@@ -56,9 +58,7 @@ class ShaderComposition(val compositionHandle: FileHandle, var data: MetaShaderC
 		}
 	}
 
-	override fun toString(): String {
-		return data.name
-	}
+	override fun toString(): String = fileName
 
 	fun removeBufferHandle(handle: RenderBufferHandle) {
 		if (bufferHandles.removeValue(handle, true)) {
