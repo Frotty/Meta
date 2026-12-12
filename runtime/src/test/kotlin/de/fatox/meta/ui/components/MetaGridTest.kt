@@ -9,6 +9,37 @@ import kotlin.test.assertFailsWith
 
 internal class MetaGridTest {
 	@Test
+	fun `reparenting and clearing without unfocusing release old grid sizing`() {
+		val grid = MetaGrid(minColumnWidth = 200f)
+		val actor = Actor().apply { setSize(30f, 20f) }
+		grid.addItem(actor, columnSpan = 2, basisHeight = 99f)
+		MetaStack().addActor(actor)
+		grid.addActor(actor)
+		assertEquals(20f, grid.prefHeight)
+		grid.configure(actor, basisHeight = 55f)
+		grid.clearChildren(false)
+		grid.addActor(actor)
+		assertEquals(20f, grid.prefHeight)
+	}
+
+	@Test
+	fun `changing horizontal alignment remeasures the parent for wrapped content`() {
+		val child = WidthResponsiveWidget()
+		val grid = MetaGrid(minColumnWidth = 200f).addItem(child)
+		val parent = MetaStack(verticalAlign = MetaFlexAlign.START).addItem(grid)
+		parent.setSize(200f, 60f)
+		parent.validate()
+		assertEquals(20f, grid.height)
+
+		grid.horizontalAlign = MetaFlexAlign.END
+		parent.validate()
+
+		assertEquals(40f, grid.height)
+		assertEquals(100f, child.width)
+		MetaLayout.assertValid(parent)
+	}
+
+	@Test
 	fun `auto-fit tracks collapse as assigned width narrows`() {
 		val items = List(5) { Actor() }
 		val grid = MetaGrid(minColumnWidth = 100f, maxColumns = 3, columnGap = 8f, rowGap = 8f)

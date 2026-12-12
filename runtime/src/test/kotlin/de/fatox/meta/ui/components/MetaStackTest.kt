@@ -9,6 +9,37 @@ import kotlin.test.assertFailsWith
 
 internal class MetaStackTest {
 	@Test
+	fun `reparenting and clearing without unfocusing release old stack sizing`() {
+		val stack = MetaStack(verticalAlign = MetaFlexAlign.START)
+		val actor = Actor().apply { setSize(30f, 20f) }
+		stack.addItem(actor, basisHeight = 99f)
+		MetaStack().addActor(actor)
+		stack.addActor(actor)
+		assertEquals(20f, stack.prefHeight)
+		stack.configure(actor, basisHeight = 55f)
+		stack.clearChildren(false)
+		stack.addActor(actor)
+		assertEquals(20f, stack.prefHeight)
+	}
+
+	@Test
+	fun `changing horizontal alignment remeasures the parent for wrapped content`() {
+		val child = WidthResponsiveWidget()
+		val stack = MetaStack(verticalAlign = MetaFlexAlign.START).addItem(child)
+		val parent = MetaStack(verticalAlign = MetaFlexAlign.START).addItem(stack)
+		parent.setSize(150f, 60f)
+		parent.validate()
+		assertEquals(20f, stack.height)
+
+		stack.horizontalAlign = MetaFlexAlign.END
+		parent.validate()
+
+		assertEquals(40f, stack.height)
+		assertEquals(50f, child.width)
+		MetaLayout.assertValid(parent)
+	}
+
+	@Test
 	fun `default stack children fill the complete shared bounds`() {
 		val background = Actor().apply { setSize(20f, 10f) }
 		val overlay = Actor().apply { setSize(30f, 15f) }
