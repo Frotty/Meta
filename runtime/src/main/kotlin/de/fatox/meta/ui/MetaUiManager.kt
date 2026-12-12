@@ -4,7 +4,6 @@ import com.badlogic.gdx.Screen
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.Cursor
-import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.Texture
@@ -273,7 +272,7 @@ class MetaUiManager : UIManager {
 			val wasDocked = metaWindow?.dockSide != null
 			metaWindow?.applyDockState(null)
 			val name = windowConfig.nameOf(window::class)
-			val metaWindowData = if (metaHas(name)) metaGet<MetaWindowData>(name) else null
+			val metaWindowData = if (window !is MetaDialog && metaHas(name)) metaGet<MetaWindowData>(name) else null
 			if (metaWindowData != null && metaWindowData.displayed) {
 				// There exists saved window metadata for the new screen; keep the instance and reposition it.
 				metaWindowData.set(
@@ -283,9 +282,9 @@ class MetaUiManager : UIManager {
 					restoreSize = window.isResizable || wasDocked,
 				)
 			} else {
-				window.remove()
 				displayedWindows.removeIndex(i)
 				dockEntryCache.remove(window)
+				window.remove()
 			}
 		}
 		contentTable.remove()
@@ -296,32 +295,19 @@ class MetaUiManager : UIManager {
 	}
 
 	private fun restoreWindows() {
-		val list = metaData.getCachedHandle(MetaDataKey<Any>(currentScreenId)).list()
-		outer@ for (fileIndex in list.indices) {
-			val fh: FileHandle = list[fileIndex]
-			if (fh.name().endsWith("Window")) {
-				val windowClass: KClass<out Window>? = windowConfig.nameToClass[fh.name()]
-				if (windowClass != null) {
-					val metaWindowData = metaGet(windowConfig.nameOf(windowClass), MetaWindowData::class)
-					for (displayedIndex in 0 until displayedWindows.size) {
-						val displayedWindow = displayedWindows[displayedIndex]
-						if (displayedWindow.javaClass == windowClass) {
-							if (!metaWindowData.displayed) {
-								displayedWindow.remove()
-								displayedWindows.removeIndex(displayedIndex)
-								dockEntryCache.remove(displayedWindow)
-							}
-							continue@outer
-						}
-					}
-					if (metaWindowData.displayed) {
-						metaWindowData.set(showWindow(windowClass), uiRenderer.uiWidth, uiRenderer.uiHeight)
-					}
-				} else {
-					log.debug { "Window class not found: ${fh.name()}" }
-					fh.delete()
-				}
+		// Consult the registry so optional windows and unrelated metadata are left alone. Look up
+		// each file by its registered name so the filesystem handles case-only migrations.
+		val names = windowConfig.nameToClass.keys.toTypedArray()
+		outer@ for (index in names.indices) {
+			val name = names[index]
+			val windowClass = windowConfig.nameToClass.getValue(name)
+			// Old saves can record a re-opened dialog as displayed. Only showDialog can set up its input.
+			if (MetaDialog::class.java.isAssignableFrom(windowClass.java)) continue
+			// changeScreen has already positioned any windows that survived the switch.
+			for (displayedIndex in 0 until displayedWindows.size) {
+				if (displayedWindows[displayedIndex]::class == windowClass) continue@outer
 			}
+			if (metaHas(name) && metaGet(name, MetaWindowData::class).displayed) showWindow(windowClass)
 		}
 	}
 
@@ -358,12 +344,15 @@ class MetaUiManager : UIManager {
 
 		uiRenderer.addActor(this)
 		displayedWindows.add(this)
+		// Direct Scene2D removal also ends this presentation. Otherwise a singleton stays registered
+		// and display() skips attaching it the next time it is opened.
+		if (this is MetaWindow) disposeOnDetach { forgetWindow(this) }
 		val configName = windowConfig.nameOf(this::class)
 		if (metaHas(configName)) {
 			// There exists metadata for this window.
 			val windowData: MetaWindowData = metaGet(configName)!!
 			windowData.set(this, uiRenderer.uiWidth, uiRenderer.uiHeight)
-			if (!windowData.displayed) {
+			if (this !is MetaDialog && !windowData.displayed) {
 				windowData.displayed = true
 				metaSave(configName, windowData)
 			}
@@ -505,23 +494,25 @@ class MetaUiManager : UIManager {
 	}
 
 	override fun closeWindow(window: Window) {
+		if (forgetWindow(window)) window.remove()
+	}
+
+	private fun forgetWindow(window: Window): Boolean {
+		// Screen changes and shutdown unlink the window first to preserve the saved open state.
+		if (!displayedWindows.removeValue(window, true)) return false
 		previewWindowDock(null)
 		(window as? MetaWindow)?.applyDockState(null)
-		displayedWindows.firstOrNull { it === window }?.let { displayedWindow ->
-			displayedWindows.removeValue(window, true)
-			dockEntryCache.remove(window)
-			removeDockDivider(window)
-			val name = windowConfig.nameOf(displayedWindow::class)
-			if (metaHas(name)) metaGet<MetaWindowData>(name)?.let {
+		dockEntryCache.remove(window)
+		removeDockDivider(window)
+		val name = windowConfig.nameOf(window::class)
+		if (window !is MetaDialog && metaHas(name)) {
+			metaGet<MetaWindowData>(name)?.let {
 				it.displayed = false
 				metaSave(name, it)
 			}
-			// Detach from the stage so the window's stage-driven lifecycle runs (MetaWindow disposes its reactive
-			// scope on setStage(null)). Closed windows are not pooled: singletons are cached by WindowConfig and
-			// creator-registered windows are constructed fresh, so the instance can simply be dropped/GC'd here.
-			window.remove()
 		}
 		layoutDockedWindows()
+		return true
 	}
 
 	override fun updateWindow(window: Window) {
@@ -1123,7 +1114,7 @@ class MetaUiManager : UIManager {
 		// backdropEffect re-derive the backdrop's position/presence and move focus to the next dialog down (if any).
 		if (modalDialogs.remove(dialog)) {
 			updateDialogFocus(visibleBackdropDialog())
-		modalRevision.updateInt { it + 1 }
+			modalRevision.updateInt { it + 1 }
 		}
 	}
 
@@ -1165,8 +1156,7 @@ class MetaUiManager : UIManager {
 		if (topDialog != null) uiControlHelper.setModalFocus(null, contentTable)
 		flushPendingSavesTask.cancel()
 		flushPendingSaves() // don't lose a trailing save that was still in flight
-		for (index in 0 until displayedWindows.size) displayedWindows[index].remove()
-		displayedWindows.clear()
+		while (displayedWindows.notEmpty()) displayedWindows.pop().remove()
 		dockEntryCache.clear()
 		removeAllDockDividers()
 		dockDividerCache.clear()

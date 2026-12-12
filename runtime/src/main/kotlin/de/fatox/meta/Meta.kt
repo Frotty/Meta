@@ -4,6 +4,7 @@ import com.badlogic.gdx.Game
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.Screen
+import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.graphics.glutils.ShaderProgram.prependFragmentCode
 import com.badlogic.gdx.graphics.glutils.ShaderProgram.prependVertexCode
 import com.badlogic.gdx.utils.TimeUtils
@@ -29,6 +30,8 @@ import de.fatox.meta.entity.MetaEntityWorld
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.input.KeyListener
+import java.io.IOException
+import java.nio.file.Files
 import kotlin.reflect.KClass
 
 class ScreenConfig {
@@ -47,6 +50,20 @@ class ScreenConfig {
 }
 val logger = MetaLoggerFactory.logger {}
 
+/** A legacy layout can coexist with a newer one after a rollback or a sync. Keep both in that case. */
+@PublishedApi
+internal fun FileHandle.migrateLayoutName(name: String) {
+	if (name() == name) return
+	val destination = sibling(name)
+	if (destination.exists()) return
+	try {
+		// FileHandle.moveTo can fall back to copying over a file or nesting a directory in its target.
+		Files.move(file().toPath(), destination.file().toPath())
+	} catch (failure: IOException) {
+		logger.warn("Could not migrate layout $this to $destination", failure)
+	}
+}
+
 inline fun <reified T : Screen> ScreenConfig.register(
 	name: String = T::class.qualifiedName ?: "",
 	noinline creator: () -> T,
@@ -56,8 +73,7 @@ inline fun <reified T : Screen> ScreenConfig.register(
 	for (index in screenFolders.indices) {
 		val screenId = screenFolders[index]
 		if (screenId.isDirectory && screenId.name().equals(T::class.qualifiedName, ignoreCase = true)) {
-			logger.debug("Found legacy screen name: ${screenId.name()}, replacing with $name")
-			screenId.moveTo(screenId.sibling(name))
+			screenId.migrateLayoutName(name)
 		}
 	}
 

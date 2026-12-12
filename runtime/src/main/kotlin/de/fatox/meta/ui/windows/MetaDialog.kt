@@ -105,7 +105,8 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	private fun firstTextField(group: Group = this): TextField? {
 		for (index in 0 until group.children.size) {
 			val child = group.children[index]
-			if (child is TextField) return child
+			if (!child.isVisible) continue
+			if (child is TextField && !child.isDisabled) return child
 			if (child is Group) firstTextField(child)?.let { return it }
 		}
 		return null
@@ -120,13 +121,16 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	 * are reset no matter how the dialog goes away. ([reactiveScope] is disposed by the base class right after this.)
 	 */
 	override fun onRemovedFromStage() {
-		onHidden()
-		if (cursorCatchedCaptured) {
-			cursorCatchedCaptured = false
-			Gdx.input.isCursorCatched = previousCursorCatched
+		try {
+			onHidden()
+		} finally {
+			if (cursorCatchedCaptured) {
+				cursorCatchedCaptured = false
+				Gdx.input.isCursorCatched = previousCursorCatched
+			}
+			uiControlHelper.clearFocusIfInside(this)
+			uiManager.onDialogRemoved(this)
 		}
-		uiControlHelper.clearFocusIfInside(this)
-		uiManager.onDialogRemoved(this)
 	}
 
 	override fun close() {

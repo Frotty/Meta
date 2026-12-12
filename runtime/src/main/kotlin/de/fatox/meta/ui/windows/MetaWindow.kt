@@ -29,6 +29,7 @@ import de.fatox.meta.api.ui.dockPreviewChanged
 import de.fatox.meta.api.ui.windowGestureChanged
 import de.fatox.meta.assets.MetaData
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.ui.FontRefreshable
 import de.fatox.meta.ui.MetaMotion
@@ -74,6 +75,10 @@ abstract class MetaWindow(
 	 */
 	protected var reactiveScope: ReactiveScope = ReactiveScope()
 		private set
+
+	internal fun disposeOnDetach(disposable: Disposable) {
+		reactiveScope.register(disposable)
+	}
 
 	private var startDrag = false
 	private var activeInteraction = MetaWindowInteraction.PROGRAMMATIC
@@ -499,8 +504,11 @@ abstract class MetaWindow(
 			if (reactiveScope.isDisposed) reactiveScope = ReactiveScope()
 			onShown()
 		} else if (wasOnStage && stage == null) {
-			onRemovedFromStage()
-			reactiveScope.dispose()
+			try {
+				onRemovedFromStage()
+			} finally {
+				reactiveScope.dispose()
+			}
 		}
 	}
 

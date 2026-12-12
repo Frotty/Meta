@@ -17,6 +17,7 @@ import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.assets.MetaData
 import de.fatox.meta.canonicalAppStorageName
 import de.fatox.meta.injection.MetaInject
+import de.fatox.meta.migrateLayoutName
 import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.ui.bindDisabled
@@ -107,8 +108,7 @@ inline fun <reified T : MetaWindow> handleLegacyName(name: String) {
 			for (windowIndex in windowFiles.indices) {
 				val windowId = windowFiles[windowIndex]
 				if (windowId.name() != legacyName) continue
-				logger.debug("Found legacy window name: ${windowId.name()}, replacing with $name")
-				windowId.moveTo(windowId.sibling(name))
+				windowId.migrateLayoutName(name)
 				break
 			}
 		}
