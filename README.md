@@ -122,9 +122,26 @@ transition.fadeOutTo(ScreenId.GAME)
 Window chrome, dialog actions, scrolling, docking, pointer cursors, and nested scroll focus have runtime-owned
 defaults. Extend those primitives when a reusable behavior is missing instead of rebuilding them in a consumer.
 
+### Navigating controls
+
+`MetaScrollPane` fades edges that have more content and keeps the focused control clear of the fade where space
+allows. Wheel input moves the innermost pane first and continues in the parent at the edge. Hold Shift to scroll
+horizontally. Long `MetaMenu` popups scroll within the space available on screen.
+
+Moving onto a `MetaSlider` leaves the directions free for navigation. Confirm starts adjustment, and each step
+along the slider's axis commits immediately. Confirm again or Back finishes adjustment and keeps the value.
+Dragging works directly. A prompt bar can read `UiControlHelper.focusedActor` and `MetaSlider.adjustingValue`
+to show the relevant bindings. Confirm or a click also starts editing a `MetaTextArea`. While editing, the field
+owns keyboard input and controller Back returns to navigation.
+
+Use `MetaCheckBox("Show tooltips", initialChecked = true)` to make the caption and row clickable. For selectable
+lists, call the `select` callback supplied to `MetaActionList` from the row's activation handler. Selection remains
+visible when focus moves. Registered tooltips appear after focus rests for 0.6 seconds or the configured delay,
+whichever is longer.
+
 Use `MetaSearchList` to filter mounted rows in a panel. Use `MetaSettingsSearch` when results link across tabs.
 Bind the query in the owning view's reactive scope. A cross-tab entry's `open` callback mounts the destination
-and returns its `MetaHighlight` row so Meta can scroll to it and highlight it.
+and returns its `MetaHighlight` row so Meta can reveal the row and focus its first enabled control.
 
 ### Button prompts
 

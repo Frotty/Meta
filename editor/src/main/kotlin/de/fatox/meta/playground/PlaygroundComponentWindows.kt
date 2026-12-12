@@ -98,7 +98,7 @@ class ControlsPlaygroundWindow : MetaWindow("Buttons & Input", resizable = true,
 	).onClick { uiManager.showToast("Primary action") }
 	private val toolGroup = MetaIconButtonGroup()
 	private val activeTool = MetaLabel("", MetaType.CAPTION, MetaColor.TEXT_MUTED)
-	private val checkBox = MetaCheckBox(initialChecked = true)
+	private val checkBox: MetaCheckBox
 	private val checkState = MetaLabel("", MetaType.CAPTION, MetaColor.TEXT_MUTED)
 	private val searchField = MetaTextField("", placeholder = "Search settings")
 	private val settingsSearch = MetaSettingsSearch()
@@ -175,22 +175,19 @@ class ControlsPlaygroundWindow : MetaWindow("Buttons & Input", resizable = true,
 		addSearchableField(textTab, "Text field", MetaTextField("", placeholder = "Editable text"))
 		addSearchableField(textTab, "Input field", MetaInputField("", placeholder = "Validation-ready input"), keywords = listOf("validation"))
 		addSearchableField(textTab, "Text area", MetaTextArea("Multiline editor\nResize the window around me.", prefRows = 2f), height = 72f)
-		addSearchableField(preferencesTab, "Show tooltips", preferenceCheckBox(initialChecked = true))
-		addSearchableField(preferencesTab, "Controller hints", preferenceCheckBox(initialChecked = true))
-		addSearchableField(preferencesTab, "Reduce motion", preferenceCheckBox(initialChecked = false))
-		addSearchableField(preferencesTab, "Confirm changes", MetaTable().apply {
-			left()
-			add(checkBox).size(MetaControlSize.COMPACT.iconTarget).padRight(MetaSpacing.SM)
-			add(checkState).left()
-		}, keywords = listOf("toggle"))
-		addSearchableField(preferencesTab, "Text guidance", preferenceCheckBox(initialChecked = true))
+		addPreference("Show tooltips", initialChecked = true)
+		addPreference("Controller hints", initialChecked = true)
+		addPreference("Reduce motion", initialChecked = false)
+		checkBox = addPreference("Confirm changes", initialChecked = true, keywords = listOf("toggle"))
+		checkBox.add(checkState).padLeft(MetaSpacing.SM)
+		addPreference("Text guidance", initialChecked = true)
 		settingsSearch.submit(searchEntries)
 		contentTable.add(searchField).height(MetaControlSize.STANDARD.height).row()
 		contentTable.add(searchBody).height(200f).row()
 	}
 
-	private fun preferenceCheckBox(initialChecked: Boolean) =
-		Container(MetaCheckBox(initialChecked = initialChecked)).left().size(MetaControlSize.COMPACT.iconTarget)
+	private fun addPreference(title: String, initialChecked: Boolean, keywords: List<String> = emptyList()) =
+		MetaCheckBox(title, initialChecked).also { addSearchableField(preferencesTab, title, it, keywords = keywords) }
 
 	override fun onShown() {
 		reactiveScope.bindText(activeTool) { "Active tool: ${toolGroup.selectedButtonValue()?.name ?: "None"}" }
@@ -211,9 +208,8 @@ class ControlsPlaygroundWindow : MetaWindow("Buttons & Input", resizable = true,
 		height: Float = MetaControlSize.STANDARD.height,
 		keywords: List<String> = emptyList(),
 	) {
-		val label = fieldLabel(title)
 		val row = MetaFlexBox(align = MetaFlexAlign.CENTER).apply {
-			addItem(label, basisWidth = 110f, shrink = 0f)
+			if (control !is MetaCheckBox) addItem(fieldLabel(title), basisWidth = 110f, shrink = 0f)
 			addItem(control, basisHeight = height, minWidth = 0f, grow = 1f)
 		}
 		val paddedRow = Container(row).fill().pad(0f, MetaSpacing.XS, 0f, MetaSpacing.XS)
@@ -451,8 +447,6 @@ class CollectionsPlaygroundWindow : MetaWindow("Lists & Scrolling", resizable = 
 			add(menuButton).size(MetaControlSize.COMPACT.iconTarget).pad(MetaSpacing.XXS)
 		}
 
-		override fun selectView(view: Actor) { (view as? MetaButtonContainer)?.isChecked = true }
-		override fun deselectView(view: Actor) { (view as? MetaButtonContainer)?.isChecked = false }
 	})
 	private val nestedTooltipRow = MetaActionRow(
 		title = "Nested tooltip regression",

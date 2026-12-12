@@ -13,6 +13,7 @@ import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
+import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.MetaButtonTier
 import de.fatox.meta.ui.MetaColor
 import de.fatox.meta.ui.MetaSpacing
@@ -83,17 +84,27 @@ class MetaActionRow @JvmOverloads constructor(
 	}
 
 	init {
+		val actionSize = density.height - density.verticalPad * 2f
 		primary.apply {
+			useListRowStyle()
 			left()
 			pad(density.verticalPad, density.horizontalPad, density.verticalPad, density.horizontalPad)
 			if (leading != null) {
 				if (!interactiveLeading) leading.touchable = Touchable.disabled
-				add(leading).padRight(MetaSpacing.SM)
+				val cell = add(leading).padRight(MetaSpacing.SM)
+				if (leading is MetaIconButton) {
+					leading.useRowPadding()
+					cell.size(actionSize)
+				}
 			}
 			add(textColumn).minWidth(0f).prefWidth(0f).growX()
 			if (trailing != null) {
 				if (!interactiveTrailing) trailing.touchable = Touchable.disabled
-				add(trailing).padLeft(MetaSpacing.SM)
+				val cell = add(trailing).padLeft(MetaSpacing.SM)
+				if (trailing is MetaIconButton) {
+					trailing.useRowPadding()
+					cell.size(actionSize)
+				}
 			}
 			onClick primaryClick@ { event ->
 				if (event.targetsNestedButton(primary)) return@primaryClick
@@ -103,7 +114,7 @@ class MetaActionRow @JvmOverloads constructor(
 		addItem(primary, basisHeight = density.height, grow = 1f, minWidth = 0f,
 			minHeight = density.height)
 		actionsButton?.let {
-			val actionSize = density.height - density.verticalPad * 2f
+			it.useRowPadding()
 			addItem(actionGap, basisWidth = MetaSpacing.XS, basisHeight = density.height, shrink = 0f)
 			addItem(it, basisWidth = actionSize, basisHeight = actionSize, shrink = 0f)
 			addItem(actionEndInset, basisWidth = density.verticalPad, basisHeight = density.height, shrink = 0f)
@@ -194,6 +205,7 @@ class MetaActionList<T>(
 
 	init {
 		addItem(scrollPane)
+		selectedItemValue.subscribe { applySelection() }
 	}
 
 	fun submit(newItems: Array<out T>) {
@@ -213,7 +225,6 @@ class MetaActionList<T>(
 
 	fun selectItem(item: T?) {
 		selectedItemValue.value = item
-		applySelection()
 	}
 
 	private fun rebuild() {
@@ -228,7 +239,7 @@ class MetaActionList<T>(
 		}
 		val selected = selectedItemValue.peek()
 		if (selected != null && !items.contains(selected, false)) selectedItemValue.value = null
-		applySelection()
+		else applySelection()
 	}
 
 	private fun applySelection() {

@@ -153,8 +153,8 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		) return true
 		dispatchKeyListeners(screenKeyListeners, keycode, down = true)
 		dispatchKeyListeners(globalKeyListeners, keycode, down = true)
-		globalProcessors.dispatchAll { it.keyDown(keycode) }
-		screenProcessors.dispatchAll { it.keyDown(keycode) }
+		globalProcessors.dispatchAll { it.dispatchKey(keycode, true, controllerPlayer) }
+		screenProcessors.dispatchAll { it.dispatchKey(keycode, true, controllerPlayer) }
 		return false
 	}
 
@@ -184,8 +184,8 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		}
 		dispatchKeyListeners(screenKeyListeners, keycode, down = false)
 		dispatchKeyListeners(globalKeyListeners, keycode, down = false)
-		globalProcessors.dispatchAll { it.keyUp(keycode) }
-		screenProcessors.dispatchAll { it.keyUp(keycode) }
+		globalProcessors.dispatchAll { it.dispatchKey(keycode, false, controllerPlayer) }
+		screenProcessors.dispatchAll { it.dispatchKey(keycode, false, controllerPlayer) }
 		return false
 	}
 
@@ -207,7 +207,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		}
 	}
 
-	private fun cancelKeyRepeats(keycode: Int) {
+	internal fun cancelKeyRepeats(keycode: Int) {
 		screenKeyListeners[keycode]?.dispatchAll { it.cancelRepeat() }
 		globalKeyListeners[keycode]?.dispatchAll { it.cancelRepeat() }
 	}

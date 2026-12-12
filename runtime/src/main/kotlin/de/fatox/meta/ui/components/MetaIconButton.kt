@@ -134,6 +134,12 @@ open class MetaIconButton private constructor(
 		invalidateHierarchy()
 	}
 
+	/** The row supplies the hit target and spacing. Standalone button padding would overflow compact rows. */
+	internal fun useRowPadding() {
+		pad(0f)
+		iconCell.pad(0f)
+	}
+
 	private fun installVisualStyle() {
 		focusStyle.install(if (selected) selectedStyleFactory(buttonStyle) else buttonStyle)
 	}

@@ -1,6 +1,8 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.InputEvent
+import com.badlogic.gdx.scenes.scene2d.InputListener
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.graphics.g2d.Batch
@@ -25,6 +27,7 @@ import de.fatox.meta.ui.FontRefreshable
 import de.fatox.meta.ui.MetaFocusable
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaColor
+import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
 import de.fatox.meta.ui.UiControlHelper
 
@@ -91,6 +94,17 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 	 */
 	override fun newScrollPane(): SelectBoxScrollPane<T> {
 		return object : SelectBoxScrollPane<T>(this@MetaSelectBox) {
+			private val edgeFade = ScrollEdgeFade()
+
+			override fun clipBegin(x: Float, y: Float, width: Float, height: Float): Boolean {
+				edgeFade.clip.set(x, y, width, height)
+				return super.clipBegin(x, y, width, height)
+			}
+
+			override fun drawChildren(batch: Batch, parentAlpha: Float) = edgeFade.draw(this, batch) {
+				super.drawChildren(batch, parentAlpha)
+			}
+
 			override fun setStage(stage: Stage?) {
 				val removedWhileOpen = this.stage != null && stage == null && list.isTouchable
 				super.setStage(stage)
@@ -103,9 +117,29 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 
 			override fun newList(): List<T> {
 				return object : List<T>(this@MetaSelectBox.style.listStyle) {
+					// Scene2D installs this listener on the stage while the popup is open. Follow keyboard
+					// selection here so hovering a clipped row with the pointer never moves it under the mouse.
+					private val keys = super.getKeyListener()
+					private val scrollingKeys = object : InputListener() {
+						override fun keyDown(event: InputEvent, keycode: Int): Boolean {
+							val handled = keys.keyDown(event, keycode)
+							if (handled) revealSelectedRow()
+							return handled
+						}
+
+						override fun keyTyped(event: InputEvent, character: Char): Boolean {
+							val previous = list.selected
+							val handled = keys.keyTyped(event, character)
+							if (list.selected !== previous) revealSelectedRow()
+							return handled
+						}
+					}
+
 					init {
 						cursorPointer()
 					}
+
+					override fun getKeyListener(): InputListener = scrollingKeys
 
 					override fun toString(obj: T): String = this@MetaSelectBox.toString(obj)
 
@@ -187,6 +221,30 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 		if (popup.stage == null || !popup.list.isTouchable || releaseNavigation != null) return
 		releaseNavigation = uiControlHelper.focusTransientControls(popup, useHelperFocus = false, onBack = ::hideScrollPane)
 		dropdownOpenValue.value = true
+	}
+
+	override fun onShow(scrollPane: Actor, below: Boolean) {
+		super.onShow(scrollPane, below)
+		// Scene2D has already chosen the side and placed the popup flush against the field. Use spare
+		// space first, then shorten a stage-constrained popup without cutting into its last full row.
+		val popup = this.scrollPane
+		val spare = (if (below) popup.y else popup.stage.height - popup.top).coerceAtLeast(0f)
+		val gap = minOf(MetaSpacing.XS, spare + (popup.scrollHeight - list.itemHeight).coerceAtLeast(0f))
+		popup.y += if (below) -minOf(spare, gap) else gap
+		if (spare < gap) {
+			popup.height -= gap - spare
+			popup.validate()
+			revealSelectedRow()
+		}
+	}
+
+	private fun revealSelectedRow() {
+		val popup = scrollPane
+		val index = list.selectedIndex
+		if (!popup.isScrollY || index < 0) return
+		val rowHeight = list.itemHeight
+		val top = list.height - (list.style.background?.topHeight ?: 0f) - index * rowHeight
+		popup.revealBounds(0f, top - rowHeight, list.width, top)
 	}
 
 	override fun onHide(scrollPane: Actor?) {

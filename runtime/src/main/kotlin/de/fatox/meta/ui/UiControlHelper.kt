@@ -9,7 +9,6 @@ import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.InputProcessor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.ui.Button
-import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.SelectBox
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.badlogic.gdx.scenes.scene2d.utils.Disableable
@@ -19,6 +18,7 @@ import com.badlogic.gdx.utils.Timer
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.ui.UIRenderer
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.input.ControllerKeyProcessor
 import de.fatox.meta.input.MetaInput
 import de.fatox.meta.input.MetaPlayer
 import de.fatox.meta.input.MetaUiAction
@@ -27,8 +27,10 @@ import de.fatox.meta.input.MetaUiInputBindings
 import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.reactive.effect
 import de.fatox.meta.reactive.signal
+import de.fatox.meta.ui.components.MetaSlider
+import de.fatox.meta.ui.components.MetaTooltip
+import de.fatox.meta.ui.components.scrollIntoView
 import de.fatox.meta.ui.windows.MetaDialog
-import kotlin.math.absoluteValue
 import kotlin.math.sqrt
 
 /**
@@ -89,6 +91,8 @@ class UiControlHelper @JvmOverloads constructor(
 
 	/** The widget currently focused by keyboard/controller navigation, as a reactive value (read it in an effect). */
 	val focusedActor: ReactiveValue<Actor?> get() = focusedActorSignal
+	private val adjustingSlider: MetaSlider?
+		get() = (focusedActorSignal.peek() as? MetaSlider)?.takeIf { it.isAdjusting }
 
 	private val clickPosition = Vector2()
 	private val emptySelection = Actor()
@@ -144,9 +148,11 @@ class UiControlHelper @JvmOverloads constructor(
 	// Whether we are actively controlling UI focus
 	var activated: Boolean = true
 		set(value) {
+			val resuming = value && !field
 			field = value
 			if (value && canFocus(selectedActor)) {
 				setFocusedActor(selectedActor)
+				if (resuming) selectedActor.scrollIntoView(tmpVec)
 			} else {
 				setFocusedActor(null)
 			}
@@ -184,22 +190,25 @@ class UiControlHelper @JvmOverloads constructor(
 	 * The gap this leaves: with both cursors on the *same* actor, whichever leaves first restyles it unfocused while
 	 * the other is still there. Scoping each cursor to its own group with [focusFirstIn] makes that unreachable.
 	 */
-	private fun setFocusedActor(actor: Actor?) {
+	private fun setFocusedActor(actor: Actor?, fromPointer: Boolean = false) {
 		if (focusedActorSignal.peek() === actor) return
+		// Focus presentation is optional on a renderer. Leaving a slider must still end adjustment.
+		adjustingSlider?.endAdjustment()
 		if (isPrimary) {
 			metaUIRenderer.setFocusedActor(actor)
+			if (!fromPointer) MetaTooltip.focusChanged(actor)
 		} else {
 			nonPrimaryFocus = MetaFocus.assign(nonPrimaryFocus, actor)
 		}
 		focusedActorSignal.value = actor // notifies any effect observing focusedActor (incl. legacy bridges)
 	}
 
-	private fun selectActor(actor: Actor, focus: Boolean) {
+	private fun selectActor(actor: Actor, focus: Boolean, fromPointer: Boolean = false) {
 		selectedActorBacking = actor
 		if (!activated || !focus) return
 		if (canFocus(actor)) {
-			setFocusedActor(actor)
-			scrollIfNeeded(actor)
+			setFocusedActor(actor, fromPointer)
+			if (!fromPointer) actor.scrollIntoView(tmpVec)
 		} else {
 			setFocusedActor(null)
 		}
@@ -220,6 +229,14 @@ class UiControlHelper @JvmOverloads constructor(
 		focusedRoot = root
 		if (first != null) selectedActor = first
 		return first
+	}
+
+	/** Transfer focus to a newly revealed row without scoping subsequent navigation to just that row. */
+	internal fun focusRevealedRow(row: Group) {
+		if (!isInsideModal(row)) return
+		val control = firstNavigable(row)
+		if (control != null) selectedActor = control
+		else if (!canFocus(selectedActor)) selectedActor = emptySelection
 	}
 
 	/** The top backdrop dialog owns navigation even if code behind it requests focus. */
@@ -300,20 +317,23 @@ class UiControlHelper @JvmOverloads constructor(
 	}
 
 	private val transientInputHandler: (Int, Boolean, Boolean) -> Boolean = handler@{ keycode, down, controller ->
+		// The physical alias already passed through here. Its canonical key is for listeners and native
+		// widgets, even if the user's keyboard profile assigns that key to a different action.
+		if (!controller && synthesizingCanonicalAction) return@handler false
 		if (down) {
-			val controls = transientControls ?: return@handler false
-			if (controls.modalOwner !== modalRoot) return@handler false
-			val stage = controls.root.stage ?: return@handler false
-			val editing = stage.keyboardFocus is TextField
-			if (!controller && editing) return@handler false
 			if (keycode == transientBackKey && controller == transientBackFromController) return@handler true
-			val action = if (controller) when (keycode) {
-				uiBindings.canonicalKeyFor(MetaUiAction.BACK) -> MetaUiAction.BACK
-				uiBindings.canonicalKeyFor(MetaUiAction.CONFIRM) -> MetaUiAction.CONFIRM
-				else -> null
-			} else uiBindings.actionForKey(keycode)
+			val controls = transientControls
+			if (controls != null && controls.modalOwner !== modalRoot) return@handler false
+			val slider = adjustingSlider?.takeIf { canFocus(it) }
+			val stage = controls?.root?.stage ?: slider?.stage ?: selectedActor.stage ?: focusedRoot?.stage
+				?: return@handler false
+			val editing = stage.keyboardFocus is TextField
+			if (editing && !controller) return@handler false
+			if (!editing && controls == null && slider == null) return@handler false
+			val action = if (controller) MetaUiControllerKeys.controllerActionFor(player, keycode, uiBindings)
+				else uiBindings.actionForKey(keycode)
 			// A native list commits on keyDown. Its release must not re-open the control now behind it.
-			if (action == MetaUiAction.CONFIRM && !controls.useHelperFocus) {
+			if (action == MetaUiAction.CONFIRM && controls?.useHelperFocus == false) {
 				if (nativeConfirmKey == -1) nativeConfirmKey = keycode
 				return@handler false
 			}
@@ -323,12 +343,19 @@ class UiControlHelper @JvmOverloads constructor(
 			transientBackFromController = controller
 			if (editing) {
 				stage.keyboardFocus = null
+			} else if (slider != null) {
+				// Consume the matching release too, so one Back cannot also close the popup or screen.
+				slider.handleMetaUiAction(MetaUiAction.BACK)
 			} else {
-				transientBackTarget = transientControls
+				transientBackTarget = controls
 			}
 		} else {
 			if (keycode == nativeConfirmKey) {
 				nativeConfirmKey = -1
+				// Consuming the alias release also prevents the usual synthesized keyUp. Cancel any hold
+				// listeners started by its canonical keyDown without activating the screen underneath.
+				val canonical = uiBindings.canonicalKeyFor(MetaUiAction.CONFIRM)
+				if (keycode != canonical) (metaInput as? MetaInput)?.cancelKeyRepeats(canonical)
 				return@handler true
 			}
 			if (keycode != transientBackKey || controller != transientBackFromController) return@handler false
@@ -342,10 +369,12 @@ class UiControlHelper @JvmOverloads constructor(
 
 	/** Keeps controller/keyboard focus anchored to the control most recently used by the pointer. */
 	fun focusFromPointer(target: Actor?) {
+		if (isPrimary) MetaTooltip.pointerMoved(target)
 		var current = target
 		while (current != null) {
 			if (isNavigable(current)) {
-				selectedActor = current
+				// Moving a partially visible control on touchDown can lose the click or change a slider value.
+				if (isInsideModal(current)) selectActor(current, focus = true, fromPointer = true)
 				return
 			}
 			current = current.parent
@@ -372,31 +401,30 @@ class UiControlHelper @JvmOverloads constructor(
 	 * helper registered with `MetaInput`, still holding its `focusedRoot`, and that player's keys would reach the dead
 	 * helper as well as the live one.
 	 */
-	private val inputProcessor: InputProcessor = object : InputAdapter() {
-		override fun keyDown(keycode: Int): Boolean {
+	private val inputProcessor: InputProcessor = object : InputAdapter(), ControllerKeyProcessor {
+		override fun controllerKey(player: MetaPlayer, keycode: Int, down: Boolean) {
+			if (player != this@UiControlHelper.player) return
+			val action = MetaUiControllerKeys.controllerActionFor(player, keycode, uiBindings) ?: return
+			dispatchAction(action, keycode, down)
+		}
+
+		override fun keyDown(keycode: Int): Boolean = keyboardKey(keycode, down = true)
+		override fun keyUp(keycode: Int): Boolean = keyboardKey(keycode, down = false)
+
+		private fun keyboardKey(keycode: Int, down: Boolean): Boolean {
 			if (synthesizingCanonicalAction) return false
+			// Older input adapters can also deliver player-tagged controller keys through keyDown/keyUp.
 			val action = MetaUiControllerKeys.actionFor(player, keycode)
 				?: uiBindings.actionForKey(keycode)
 				?: return false
-			if (hasTextEditingFocus()) {
-				cancelRepeat(action)
-				return false
-			}
-			handleActionDown(action, keycode)
+			dispatchAction(action, keycode, down)
 			return false
 		}
 
-		override fun keyUp(keycode: Int): Boolean {
-			if (synthesizingCanonicalAction) return false
-			val action = MetaUiControllerKeys.actionFor(player, keycode)
-				?: uiBindings.actionForKey(keycode)
-				?: return false
-			if (hasTextEditingFocus()) {
-				cancelRepeat(action)
-				return false
-			}
-			handleActionUp(action, keycode)
-			return false
+		private fun dispatchAction(action: MetaUiAction, keycode: Int, down: Boolean) {
+			if (hasTextEditingFocus()) cancelRepeat(action)
+			else if (down) handleActionDown(action, keycode)
+			else handleActionUp(action, keycode)
 		}
 	}
 
@@ -445,6 +473,8 @@ class UiControlHelper @JvmOverloads constructor(
 	private fun handleActionUp(action: MetaUiAction, keycode: Int) {
 		cancelRepeat(action)
 		if (action == MetaUiAction.CONFIRM) activateSelectedActor()
+		// Secondary cursors and input adapters without the primary Back interceptor.
+		if (action == MetaUiAction.BACK) adjustingSlider?.handleMetaUiAction(action)
 		synthesizeCanonicalKeyUp(action, keycode)
 	}
 
@@ -487,11 +517,14 @@ class UiControlHelper @JvmOverloads constructor(
 
 	private fun scheduleRepeat(action: MetaUiAction) {
 		cancelRepeat(action)
+		val adjusting = adjustingSlider != null
 		val task = object : Timer.Task() {
 			override fun run() {
 				// While an exclusive grab is active, MetaInput routes keyUp to the grab owner only, so cancelRepeat
 				// would never be reached - self-cancel instead of stepping navigation forever behind the grab.
-				if (metaInput.exclusiveProcessor != null || hasTextEditingFocus()) {
+				// A held direction also must not cross from navigating to adjusting or back.
+				val modeChanged = adjusting != (adjustingSlider != null)
+				if (metaInput.exclusiveProcessor != null || hasTextEditingFocus() || modeChanged) {
 					cancel()
 					return
 				}
@@ -538,6 +571,12 @@ class UiControlHelper @JvmOverloads constructor(
 			Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
 		) return
 
+		// A synthetic center click would move a slider to half of its range.
+		if (actor is MetaSlider) {
+			actor.handleMetaUiAction(MetaUiAction.CONFIRM)
+			return
+		}
+
 		val localX = actor.width * 0.5f
 		val localY = actor.height * 0.5f
 		clickPosition.set(localX, localY)
@@ -560,38 +599,6 @@ class UiControlHelper @JvmOverloads constructor(
 			type = InputEvent.Type.touchUp
 			stage = actorStage
 		})
-	}
-
-	// --------------------------------------------------------------
-	// SCROLL HANDLING (same as your original code)
-	// --------------------------------------------------------------
-
-	private val helper1 = Vector2()
-	private val helper2 = Vector2()
-
-	private fun scrollIfNeeded(value: Actor) {
-		var parent = value.parent
-		while (parent != null) {
-			if (parent is ScrollPane) {
-				helper1.set(0f, 0f)
-				helper2.set(0f, 0f)
-				parent.localToStageCoordinates(helper1)
-				value.localToStageCoordinates(helper2)
-
-				val yDiff1 = (helper2.y + value.height + 40f) - (helper1.y + parent.height)
-				val yDiff2 = (helper2.y - value.height - 40f) - (helper1.y + parent.height)
-				if (yDiff1 > 0) {
-					parent.scrollY = parent.scrollY - yDiff1
-					break
-				}
-				if (yDiff2.absoluteValue > parent.height) {
-					parent.scrollY = parent.scrollY + (yDiff2.absoluteValue - parent.height)
-					break
-				}
-				break
-			}
-			parent = parent.parent
-		}
 	}
 
 	// --------------------------------------------------------------

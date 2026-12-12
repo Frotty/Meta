@@ -6,6 +6,7 @@ import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.input.KeyListener
 import de.fatox.meta.input.MetaPlayer
 import de.fatox.meta.input.acceptsControllerDispatch
+import de.fatox.meta.input.dispatchKey
 import de.fatox.meta.input.ScrollListener
 
 /**
@@ -185,7 +186,7 @@ class DispatchingInput : MetaInputProcessor {
 		}
 		notifyKeyListeners(keycode) { listener -> listener.onDown() }
 		// Keys reach every processor: MetaInput does not short-circuit them.
-		eachProcessor { it.keyDown(keycode) }
+		eachProcessor { it.dispatchKey(keycode, true, controllerPlayer) }
 		return false
 	}
 
@@ -200,7 +201,7 @@ class DispatchingInput : MetaInputProcessor {
 			return false
 		}
 		notifyKeyListeners(keycode) { listener -> listener.onUp() }
-		eachProcessor { it.keyUp(keycode) }
+		eachProcessor { it.dispatchKey(keycode, false, controllerPlayer) }
 		return false
 	}
 

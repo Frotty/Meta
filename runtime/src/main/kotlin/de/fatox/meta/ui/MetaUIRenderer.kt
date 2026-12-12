@@ -204,11 +204,12 @@ class MetaUIRenderer : UIRenderer {
 		stage.root.addCaptureListener(object : InputListener() {
 			override fun mouseMoved(event: InputEvent, x: Float, y: Float): Boolean {
 				updateMetaScrollFocus(stage, event.target)
+				MetaTooltip.pointerMoved(event.target)
 				return false
 			}
 
 			override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-				uiControlHelper.focusFromPointer(event.target)
+				if (event !is MetaSelectionEvent) uiControlHelper.focusFromPointer(event.target)
 				if (!event.target.isInside<TextField>()) stage.keyboardFocus = null
 				if (!event.target.isInside<ScrollPane>()) stage.scrollFocus = null
 				return false

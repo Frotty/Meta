@@ -4,6 +4,7 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.ScreenAdapter
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.glutils.HdpiUtils
+import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.ui.Container
 import com.badlogic.gdx.scenes.scene2d.ui.Window
 import com.badlogic.gdx.utils.Align
@@ -18,6 +19,7 @@ import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.api.ui.UIRenderer
 import de.fatox.meta.api.ui.showWindow
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.input.MetaInputDevice
 import de.fatox.meta.input.MetaInputDevices
 import de.fatox.meta.input.MetaUiAction
 import de.fatox.meta.input.MetaUiInputBindings
@@ -32,6 +34,7 @@ import de.fatox.meta.ui.components.MetaMenu
 import de.fatox.meta.ui.components.MetaMenuBar
 import de.fatox.meta.ui.components.MetaMenuItem
 import de.fatox.meta.ui.components.MetaPromptBar
+import de.fatox.meta.ui.components.MetaSlider
 import de.fatox.meta.ui.components.promptGlyphs
 import de.fatox.meta.ui.components.MetaTable
 
@@ -113,20 +116,14 @@ class MetaUiPlaygroundScreen(
 
 	private fun navigationFooter(): Container<MetaPromptBar> {
 		val size = MetaType.CAPTION
-		fun entries(): List<MetaPromptBar.Entry> {
-			val device = inputDevices.activeDevice()
-			return listOf(
-				MetaPromptBar.Entry(inputBindings.promptGlyphs(device, MetaUiAction.NAVIGATE_UP, MetaUiAction.NAVIGATE_DOWN), "Navigate"),
-				MetaPromptBar.Entry(inputBindings.promptGlyphs(device, MetaUiAction.CONFIRM), "Activate"),
-				MetaPromptBar.Entry(inputBindings.promptGlyphs(device, MetaUiAction.BACK), "Back"),
-			)
-		}
+		fun entries() = inputBindings.playgroundPrompts(inputDevices.activeDevice(), uiControlHelper.focusedActor())
 		val faces = MetaInputPrompt.requiredFonts(size)
 		for (index in faces.indices) {
 			val (fontSize, type) = faces[index]
 			fonts.getFont(fontSize, type)
 		}
-		MetaInputPrompt.prewarm(entries().flatMap { it.glyphs }, size, physicalPixelsPerStageUnit(uiManager.uiWidth))
+		val glyphs = inputBindings.promptGlyphs(inputDevices.activeDevice(), *MetaUiAction.entries.toTypedArray())
+		MetaInputPrompt.prewarm(glyphs, size, physicalPixelsPerStageUnit(uiManager.uiWidth))
 		val bar = MetaPromptBar(MetaPromptBar.Style.SLIM, size).apply { bindEntries(::entries) }
 		return Container(bar).padBottom(MetaSpacing.SM)
 	}
@@ -321,7 +318,7 @@ class MetaUiPlaygroundScreen(
 		place(selection, margin, bottomY, leftWidth, bottomHeight)
 		place(collections, rightX, bottomY, rightWidth, bottomHeight)
 		uiManager.bringWindowsToFront()
-		uiControlHelper.focusFirstIn(controls, controls.navigationStart)
+		uiControlHelper.focusGallery(controls.navigationStart)
 	}
 
 	private fun place(window: Window, x: Float, y: Float, width: Float, height: Float) {
@@ -343,3 +340,31 @@ class MetaUiPlaygroundScreen(
 		)
 	}
 }
+
+/** Gallery windows are siblings on stage. Keep all visible panels and the menu reachable from the first button. */
+internal fun UiControlHelper.focusGallery(start: Actor) {
+	val stage = start.stage ?: return
+	focusFirstIn(stage.root, start)
+}
+
+/** Re-evaluated by the mounted prompt bar when the device, bindings, focus or adjustment state changes. */
+internal fun MetaUiInputBindings.playgroundPrompts(device: MetaInputDevice, focused: Actor?): List<MetaPromptBar.Entry> =
+	buildList {
+		fun prompt(label: String, vararg actions: MetaUiAction) {
+			val glyphs = promptGlyphs(device, *actions)
+			if (glyphs.isNotEmpty()) add(MetaPromptBar.Entry(glyphs, label))
+		}
+
+		val slider = focused as? MetaSlider
+		if (slider != null && slider.adjustingValue()) {
+			if (slider.isVertical) prompt("Change value", MetaUiAction.NAVIGATE_UP, MetaUiAction.NAVIGATE_DOWN)
+			else prompt("Change value", MetaUiAction.NAVIGATE_LEFT, MetaUiAction.NAVIGATE_RIGHT)
+			prompt("Done", MetaUiAction.CONFIRM, MetaUiAction.BACK)
+		} else {
+			prompt("Navigate", MetaUiAction.NAVIGATE_UP, MetaUiAction.NAVIGATE_DOWN,
+				MetaUiAction.NAVIGATE_LEFT, MetaUiAction.NAVIGATE_RIGHT)
+			if (slider == null) prompt("Activate", MetaUiAction.CONFIRM)
+			else if (!slider.disabledValue()) prompt("Adjust", MetaUiAction.CONFIRM)
+			prompt("Back", MetaUiAction.BACK)
+		}
+	}

@@ -51,8 +51,77 @@ internal class MetaTooltipTest {
 
 	@AfterTest
 	fun tearDown() {
+		MetaTooltip.focusChanged(null)
 		MetaSkin.dispose()
 		global(clear = true) {}
+	}
+
+	@Test
+	fun `focus waits on the nearest hint and moving on cancels pending and visible hints`() {
+		val stage = testStage()
+		val parent = Group().apply { setBounds(40f, 20f, 100f, 40f) }
+		val child = Actor().apply { setBounds(0f, 0f, 40f, 40f) }
+		parent.addActor(child)
+		stage.addActor(parent)
+		val second = Actor().apply { setBounds(180f, 20f, 40f, 40f) }
+		stage.addActor(second)
+		MetaTooltip.attach(parent, "Group hint")
+		MetaTooltip.attach(second, "Second", showDelaySeconds = 1.5f)
+		try {
+			MetaTooltip.focusChanged(child)
+			stage.act(0.25f)
+			assertFalse(MetaTooltip.isVisible(parent))
+			MetaTooltip.focusChanged(second)
+			stage.act(1f)
+			assertFalse(MetaTooltip.isVisible(parent))
+			assertFalse(MetaTooltip.isVisible(second))
+			stage.act(0.6f)
+			MetaTooltip.bringVisibleToFront()
+			assertTrue(MetaTooltip.isVisible(second))
+			MetaTooltip.focusChanged(child)
+			assertFalse(MetaTooltip.isVisible(second))
+			stage.act(1f)
+			assertTrue(MetaTooltip.isVisible(parent))
+			MetaTooltip.focusChanged(null)
+			assertFalse(MetaTooltip.isVisible(parent))
+			assertEquals(2, stage.actors.size)
+		} finally {
+			stage.dispose()
+		}
+	}
+
+	@Test
+	fun `real pointer motion supersedes navigation and a detached target cannot show a delayed hint`() {
+		val stage = testStage()
+		val first = Actor().apply { setBounds(40f, 20f, 40f, 40f) }
+		val second = Actor().apply { setBounds(140f, 20f, 40f, 40f) }
+		stage.addActor(first)
+		stage.addActor(second)
+		MetaTooltip.attach(first, "First")
+		MetaTooltip.attach(second, "Second")
+		try {
+			MetaTooltip.focusChanged(first)
+			second.fire(hover(InputEvent.Type.enter))
+			assertFalse(MetaTooltip.isVisible(second))
+			MetaTooltip.pointerMoved(second)
+			assertTrue(MetaTooltip.isVisible(second))
+			stage.act(1f)
+			assertFalse(MetaTooltip.isVisible(first))
+			MetaTooltip.focusChanged(first)
+			first.remove()
+			stage.act(1f)
+			assertFalse(MetaTooltip.isVisible(first))
+			assertEquals(1, stage.actors.size)
+			stage.addActor(first)
+			MetaTooltip.focusChanged(first)
+			stage.clear()
+			stage.addActor(first)
+			stage.act(1f)
+			assertFalse(MetaTooltip.isVisible(first))
+			assertTrue(MetaTooltip.isAttached(first))
+		} finally {
+			stage.dispose()
+		}
 	}
 
 	@Test
