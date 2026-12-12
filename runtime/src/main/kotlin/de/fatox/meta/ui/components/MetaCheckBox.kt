@@ -1,19 +1,26 @@
 package de.fatox.meta.ui.components
 
+import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Event
+import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.Touchable
 import com.badlogic.gdx.scenes.scene2d.actions.Actions
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
+import com.badlogic.gdx.utils.Align
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.cursorPointer
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.MetaColor
+import de.fatox.meta.ui.MetaControlSize
 import de.fatox.meta.ui.MetaFocusable
 import de.fatox.meta.ui.MetaMotion
 import de.fatox.meta.ui.MetaSkin
+import de.fatox.meta.ui.MetaSpacing
+import de.fatox.meta.ui.MetaType
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
@@ -32,6 +39,8 @@ class MetaCheckBox @JvmOverloads constructor(
 		touchable = Touchable.disabled
 	}
 	private var checkIconAttached = false
+	var label: MetaLabel? = null
+		private set
 	val checkedValue: Signal<Boolean> = signal(initialChecked)
 	val disabledValue: Signal<Boolean> = signal(isDisabled)
 	private val checkedBinding = checkedValue.subscribe { applySignalToButton() }
@@ -53,6 +62,37 @@ class MetaCheckBox @JvmOverloads constructor(
 		cursorPointer()
 	}
 
+	/** The label and the space beside it share the checkbox's hit area, hover state and single navigation stop. */
+	constructor(text: String, initialChecked: Boolean = false, size: Int = MetaType.BODY) : this(null, initialChecked) {
+		val caption = MetaLabel(text, size).apply {
+			color.set(MetaColor.TEXT)
+			setAlignment(Align.left)
+			setEllipsis(true)
+			touchable = Touchable.disabled
+		}
+		label = caption
+		clearChildren()
+		pad(0f)
+		add(checkIcon).size(CHECK_ICON_SIZE.toFloat()).pad((BOX_SIZE - CHECK_ICON_SIZE) * 0.5f)
+		add(caption).minWidth(0f).growX().padLeft(MetaSpacing.SM)
+		checkIcon.isVisible = isChecked
+	}
+
+	override fun drawBackground(batch: Batch, parentAlpha: Float, x: Float, y: Float) {
+		if (label == null) return super.drawBackground(batch, parentAlpha, x, y)
+		val tint = color
+		batch.setColor(tint.r, tint.g, tint.b, tint.a * parentAlpha)
+		background?.draw(batch, x, y + (height - BOX_SIZE) * 0.5f, BOX_SIZE, BOX_SIZE)
+	}
+
+	override fun notify(event: Event, capture: Boolean): Boolean {
+		if (!capture && event is InputEvent && event.type == InputEvent.Type.touchDown && event.targetsNestedButton(this)) {
+			event.stop()
+			return event.isCancelled
+		}
+		return super.notify(event, capture)
+	}
+
 	override fun setMetaFocused(focused: Boolean) {
 		focusStyle.setFocused(focused)
 	}
@@ -65,6 +105,7 @@ class MetaCheckBox @JvmOverloads constructor(
 	override fun setDisabled(isDisabled: Boolean) {
 		super.setDisabled(isDisabled)
 		touchable = if (isDisabled) Touchable.disabled else Touchable.enabled
+		label?.setColor(if (isDisabled) MetaColor.TEXT_DISABLED else MetaColor.TEXT)
 		disabledValue.value = isDisabled
 		syncCheckIcon()
 	}
@@ -90,7 +131,11 @@ class MetaCheckBox @JvmOverloads constructor(
 	}
 
 	private fun syncCheckIcon() {
-		if (isChecked != checkIconAttached) {
+		if (label != null) {
+			// Keep the same cell in the row on both states so toggling never moves the caption.
+			if (isChecked && !checkIcon.isVisible) popCheckIcon()
+			checkIcon.isVisible = isChecked
+		} else if (isChecked != checkIconAttached) {
 			clearChildren()
 			if (isChecked) {
 				add(checkIcon).size(CHECK_ICON_SIZE.toFloat()).center()
@@ -99,7 +144,7 @@ class MetaCheckBox @JvmOverloads constructor(
 			checkIconAttached = isChecked
 			invalidateHierarchy()
 		}
-		if (checkIconAttached) checkIcon.setColor(if (isDisabled) MetaColor.TEXT_DISABLED else MetaColor.TEXT)
+		if (isChecked) checkIcon.setColor(if (isDisabled) MetaColor.TEXT_DISABLED else MetaColor.TEXT)
 	}
 
 	/** Springs the check glyph in on interactive checks; initial off-stage state renders instantly. */
@@ -116,6 +161,7 @@ class MetaCheckBox @JvmOverloads constructor(
 
 	private companion object {
 		const val CHECK_ICON_SIZE = 18
+		val BOX_SIZE = MetaControlSize.COMPACT.iconTarget
 	}
 }
 

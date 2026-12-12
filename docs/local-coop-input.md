@@ -15,10 +15,12 @@ capture the intended player's pad. Dispose each screen-owned `UiControlHelper` w
 
 ## Canonical key dispatch
 
-Player one redispatches canonical keys so existing screen-level `KeyListener` bindings handle remapped
-keyboard keys and pad input. Every cursor must ignore the redispatch, including any secondary cursor with
-a physical binding on that canonical key. `UiControlHelper` uses a shared guard because global keyboard
-dispatch reaches every registered helper. Later players' controller UI events are tagged by player.
+Player one's pad sends canonical keys to screen-level `KeyListener` bindings. Navigation cursors use the pad's
+player and action directly, so changing keyboard Confirm to Space leaves the pad's Confirm button working.
+Player one also redispatches canonical keys for remapped keyboard actions. Every cursor must ignore this
+redispatch, including any secondary cursor with a physical binding on that canonical key. `UiControlHelper`
+uses a shared guard because global keyboard dispatch reaches every registered helper. Later players'
+controller UI events are tagged by player.
 
 ## Focus presentation
 

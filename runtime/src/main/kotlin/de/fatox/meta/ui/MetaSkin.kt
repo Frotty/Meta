@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.NinePatch
 import com.badlogic.gdx.graphics.g2d.PixmapPacker
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.ui.List
 import com.badlogic.gdx.scenes.scene2d.ui.ProgressBar
@@ -21,6 +22,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.NinePatchDrawable
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.TimeUtils
+import de.fatox.meta.ui.components.ScrollEdgeFade
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -36,6 +38,7 @@ object MetaSkin {
 	const val BUTTON_PRIMARY = "meta.button.primary"
 	const val BUTTON_SECONDARY = "meta.button"
 	const val BUTTON_TERTIARY = "meta.button.tertiary"
+	internal const val LIST_ROW = "meta.list.row"
 	const val BUTTON = BUTTON_SECONDARY
 	const val BUTTON_TOGGLE = "meta.button.toggle"
 	const val ICON_BUTTON = "meta.iconButton"
@@ -73,6 +76,7 @@ object MetaSkin {
 	private const val WINDOW_BACKGROUND = "meta.window.background"
 
 	private const val INSTALLED_COLOR = "meta.skin.installed"
+	private const val SCROLL_FADE = "meta.scrollPane.fade"
 	/**
 	 * Sized for chrome *and* glyphs, because they share it - see [sharedPacker]. The chrome is about 132k pixels;
 	 * the rest is headroom for every font size an application rasterizes, including the extra sets a UI-scale
@@ -308,6 +312,9 @@ object MetaSkin {
 
 	fun skin(): Skin = activeSkin ?: error("MetaSkin has not been initialized")
 
+	internal val scrollFadeShader: ShaderProgram?
+		get() = activeSkin?.optional(SCROLL_FADE, ShaderProgram::class.java)
+
 	fun buttonStyle(tier: MetaButtonTier): Button.ButtonStyle = skin().get(
 		when (tier) {
 			MetaButtonTier.PRIMARY -> BUTTON_PRIMARY
@@ -368,6 +375,8 @@ object MetaSkin {
 		collectingInstallActions = true
 
 		actions.add { addPalette(skin) }
+		// Compile once during startup. Skin owns and disposes the program alongside its other resources.
+		actions.add { skin.add(SCROLL_FADE, ScrollEdgeFade.createShader()) }
 		addPanelDrawables(skin)
 		addControlDrawables(skin)
 		// Order matters and is the whole structure of the install: the steps above only rasterize and pack, so no
@@ -512,13 +521,14 @@ object MetaSkin {
 		rounded(skin, "meta.button.checkedFocus", MetaColor.SELECTION_FILL, MetaColor.ACCENT_BRIGHT, radius = 4, border = 2, padding = 9f, cutCorners = true)
 		rounded(skin, "meta.button.disabled", MetaColor.FILL_SUNKEN, MetaColor.BORDER_DISABLED, radius = SECONDARY_RADIUS, border = 1, padding = 9f)
 
-		// Tertiary is low-emphasis, not invisible. Ordinary buttons and selectable rows keep a restrained resting
-		// frame so their hit area remains legible; only MetaImageButton utilities are borderless until interaction.
+		// Standalone actions keep their resting frame. Lists use a single divider between adjacent rows.
 		rounded(skin, "meta.button.tertiary.up", MetaColor.TERTIARY, MetaColor.BORDER, radius = 4, border = 1, padding = 9f)
 		rounded(skin, "meta.button.tertiary.over", MetaColor.TERTIARY_HOVER, MetaColor.BORDER_STRONG, radius = 4, border = 1, padding = 9f, depth = MetaDepth.RAISED)
 		rounded(skin, "meta.button.tertiary.focus", MetaColor.FILL_FOCUS, MetaColor.ACCENT, radius = 4, border = 2, padding = 9f, depth = MetaDepth.RAISED)
 		rounded(skin, "meta.button.tertiary.down", MetaColor.FILL_PRESSED, MetaColor.ACCENT, radius = 4, border = 1, padding = 9f, depth = MetaDepth.PRESSED)
 		rounded(skin, "meta.button.tertiary.disabled", MetaColor.TERTIARY, MetaColor.BORDER_DISABLED, radius = 4, border = 1, padding = 9f)
+		listRowDivider(skin)
+		rounded(skin, "meta.list.row.over", MetaColor.TERTIARY_HOVER, null, radius = 4, border = 0, padding = 9f)
 
 		// Image utilities share the tertiary resting frame: anything fainter disappears on raised window surfaces,
 		// and the resting edge is what makes their hit target discoverable without hover (keyboard/controller, tiles).
@@ -552,13 +562,15 @@ object MetaSkin {
 		rounded(skin, "meta.menu.item", TRANSPARENT, null, radius = 4, border = 0, padding = 0f)
 		rounded(skin, "meta.menu.item.over", MetaColor.TERTIARY_HOVER, null, radius = 4, border = 0, padding = 0f)
 		rounded(skin, "meta.menu.item.selected", MetaColor.SELECTION_FILL, null, radius = 4, border = 0, padding = 0f)
+		rounded(skin, "meta.menu.item.focus", MetaColor.SELECTION_FILL, MetaColor.ACCENT, radius = 4, border = 1, padding = 0f)
 		solid(skin, "meta.cursor", MetaColor.TEXT, minWidth = 2f, minHeight = 20f)
 
 		rounded(skin, "meta.scroll.track", MetaColor.FILL_SUNKEN, null, radius = 1, border = 0, padding = 0f, minWidth = 6f, minHeight = 6f)
 		rounded(skin, "meta.scroll.knob", MetaColor.BORDER_STRONG, null, radius = 1, border = 0, padding = 0f, minWidth = 6f, minHeight = 6f)
 		solid(skin, SEPARATOR, MetaColor.BORDER, minWidth = 1f, minHeight = 1f)
-		rounded(skin, "meta.slider.track", MetaColor.FILL_SUNKEN, MetaColor.BORDER_STRONG, radius = 1, border = 1, padding = 0f, minHeight = 8f)
-		rounded(skin, "meta.slider.fill", MetaColor.ACCENT_DIM, null, radius = 1, border = 0, padding = 0f, minHeight = 8f)
+		// The same track runs along either axis. Leave the focus frame visible on both sides.
+		rounded(skin, "meta.slider.track", MetaColor.FILL_SUNKEN, MetaColor.BORDER_STRONG, radius = 1, border = 1, padding = 0f, minWidth = 8f, minHeight = 8f)
+		rounded(skin, "meta.slider.fill", MetaColor.ACCENT_DIM, null, radius = 1, border = 0, padding = 0f, minWidth = 8f, minHeight = 8f)
 		// Keep a fixed thumb footprint through hover and press so the slider value doesn't shift under the pointer.
 		sliderThumb(skin, "meta.slider.knob", MetaColor.ACCENT, MetaColor.BACKGROUND)
 		sliderThumb(skin, "meta.slider.knob.over", MetaColor.ACCENT_BRIGHT, MetaColor.BACKGROUND)
@@ -632,6 +644,11 @@ object MetaSkin {
 			checked = skin.getDrawable("meta.button.checked")
 			checkedOver = skin.getDrawable("meta.button.checkedOver")
 			checkedFocused = skin.getDrawable("meta.button.checkedFocus")
+		})
+		skin.add(LIST_ROW, Button.ButtonStyle(skin.get(BUTTON_TOGGLE, Button.ButtonStyle::class.java)).apply {
+			up = skin.getDrawable("meta.list.row.up")
+			over = skin.getDrawable("meta.list.row.over")
+			disabled = up
 		})
 		skin.add(ICON_BUTTON, Button.ButtonStyle(skin.get(BUTTON_SECONDARY, Button.ButtonStyle::class.java)))
 		skin.add(IMAGE_BUTTON, Button.ButtonStyle().apply {
@@ -922,6 +939,17 @@ object MetaSkin {
 		configureMenuItemDrawable(skin.getDrawable("meta.menu.item"))
 		configureMenuItemDrawable(skin.getDrawable("meta.menu.item.over"))
 		configureMenuItemDrawable(skin.getDrawable("meta.menu.item.selected"))
+		configureMenuItemDrawable(skin.getDrawable("meta.menu.item.focus"))
+	}
+
+	private fun listRowDivider(skin: Skin) {
+		if (deferInstall { listRowDivider(skin) }) return
+		val pixmap = Pixmap(1, 2, Pixmap.Format.RGBA8888)
+		pixmap.setBlending(Pixmap.Blending.None)
+		pixmap.drawPixel(0, 1, Color.rgba8888(MetaColor.BORDER.cpy().also { it.a = 0.55f }))
+		// Stretch only the transparent portion. Match button insets so selection and hover don't move the text.
+		packDrawable("meta.list.row.up", pixmap, splits = intArrayOf(0, 0, 0, 1),
+			padLeft = 9f, padRight = 9f, padTop = 9f, padBottom = 9f, minWidth = 24f, minHeight = 24f)
 	}
 
 	private fun solid(skin: Skin, name: String, color: Color, minWidth: Float, minHeight: Float) {
@@ -939,9 +967,10 @@ object MetaSkin {
 			over = focus
 			focused = focus
 			if (base.checked != null || base.checkedOver != null || base.checkedFocused != null) {
-				checked = skin().getDrawable("meta.button.checkedFocus")
-				checkedOver = skin().getDrawable("meta.button.checkedFocus")
-				checkedFocused = skin().getDrawable("meta.button.checkedFocus")
+				val selectedFocus = base.checkedFocused ?: skin().getDrawable("meta.button.checkedFocus")
+				checked = selectedFocus
+				checkedOver = selectedFocus
+				checkedFocused = selectedFocus
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.ui.ScrollPane
 import com.badlogic.gdx.scenes.scene2d.ui.Button
 import com.badlogic.gdx.scenes.scene2d.utils.ClickListener
+import com.badlogic.gdx.scenes.scene2d.utils.Disableable
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.reactive.Signal
@@ -12,6 +13,10 @@ import de.fatox.meta.reactive.signal
 import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.MetaSpacing
 
+/**
+ * [MetaButtonContainer] rows mirror the selected item in their checked state. Tertiary rows also receive the
+ * shared divider and hover fill. Other row types can supply their own presentation via [MetaArrayAdapter].
+ */
 class MetaListView<ItemT>(private val adapter: MetaArrayAdapter<ItemT, out Actor>) {
 	val mainTable = MetaFlexBox(
 		direction = MetaFlexDirection.COLUMN,
@@ -33,8 +38,10 @@ class MetaListView<ItemT>(private val adapter: MetaArrayAdapter<ItemT, out Actor
 		for (index in 0 until adapter.items.size) {
 			val item = adapter.items[index]
 			val view = adapter.createView(item)
+			if (view is MetaButtonContainer) view.useListRowStyle()
 			view.addListener(object : ClickListener() {
 				override fun clicked(event: InputEvent, x: Float, y: Float) {
+					if (view is Disableable && view.isDisabled) return
 					if (event.targetsNestedButton(view)) return
 					selectedItemValue.value = item
 					itemClickListener?.invoke(item)
@@ -42,7 +49,8 @@ class MetaListView<ItemT>(private val adapter: MetaArrayAdapter<ItemT, out Actor
 			})
 			mainTable.addItem(view, shrink = 0f)
 		}
-		applySelection(selectedItem)
+		if (selectedItem != null && adapter.indexOf(selectedItem) < 0) selectedItemValue.value = null
+		else applySelection(selectedItem)
 	}
 
 	fun selectItem(item: ItemT) {
@@ -61,7 +69,9 @@ class MetaListView<ItemT>(private val adapter: MetaArrayAdapter<ItemT, out Actor
 		val children = mainTable.children
 		for (i in 0 until children.size) {
 			val view = children[i]
-			if (i < adapter.items.size && adapter.items[i] == selectedItem) {
+			val selected = i < adapter.items.size && adapter.items[i] == selectedItem
+			if (view is MetaButtonContainer) view.isChecked = selected
+			if (selected) {
 				adapter.selectView(view)
 			} else {
 				adapter.deselectView(view)

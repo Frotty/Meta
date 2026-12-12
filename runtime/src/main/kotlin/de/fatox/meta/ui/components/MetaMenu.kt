@@ -20,6 +20,7 @@ import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.MetaColor
+import de.fatox.meta.ui.MetaFocusable
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
@@ -101,6 +102,16 @@ class MetaMenu @JvmOverloads constructor(
 	private var shownStage: Stage? = null
 	private var releaseNavigation: (() -> Unit)? = null
 	private val anchorPosition = Vector2()
+	private val buttonPosition = Vector2()
+	private var anchoredToButton = false
+	private var stageWidth = 0f
+	private var stageHeight = 0f
+	private var overflow: Overflow? = null
+	private class Overflow {
+		val rows = MetaTable()
+		val pane = MetaScrollPane(rows).apply { setScrollingDisabled(true, false) }
+	}
+
 	private val outsideListener = object : InputListener() {
 		override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
 			if (!event.target.isDescendantOf(this@MetaMenu) && !event.target.isDescendantOf(openButton)) {
@@ -112,22 +123,33 @@ class MetaMenu @JvmOverloads constructor(
 
 	init {
 		background = MetaSkin.skin().getDrawable(MetaSkin.DROPDOWN)
-		pad(MetaSpacing.XS, 0f, MetaSpacing.XS, 0f)
+		pad(MetaSpacing.XS)
 		defaults().growX()
 		touchable = Touchable.enabled
 	}
 
 	fun addItem(item: MetaMenuItem) {
-		add(item).growX().row()
 		item.owner = this
-		pack()
+		addRow(item)
 	}
 
 	fun addSeparator() {
-		add(MetaSeparator()).height(1f).fillX()
-			.padLeft(SEPARATOR_INSET).padRight(SEPARATOR_INSET)
-			.padTop(MetaSpacing.XXS).padBottom(MetaSpacing.XXS).row()
-		pack()
+		addRow(MetaSeparator())
+	}
+
+	private fun addRow(actor: Actor) {
+		(overflow?.rows ?: this).addMenuRow(actor)
+		if (shownStage == null) pack() else repackPopup()
+	}
+
+	private fun Table.addMenuRow(actor: Actor) {
+		if (actor is MetaSeparator) {
+			add(actor).height(1f).fillX()
+				.padLeft(SEPARATOR_INSET).padRight(SEPARATOR_INSET)
+				.padTop(MetaSpacing.XXS).padBottom(MetaSpacing.XXS).row()
+		} else {
+			add(actor).minWidth(0f).growX().row()
+		}
 	}
 
 	fun showMenu(stage: Stage, x: Float, y: Float) {
@@ -142,15 +164,16 @@ class MetaMenu @JvmOverloads constructor(
 	internal fun showBelowButton() {
 		val stage = openButton.stage ?: return
 		openButton.localToStageCoordinates(anchorPosition.set(0f, 0f))
-		showPopup(stage, anchorPosition.x, anchorPosition.y)
+		showPopup(stage, anchorPosition.x, anchorPosition.y, fromHeader = true)
 	}
 
-	private fun showPopup(stage: Stage, anchorX: Float, anchorY: Float) {
+	private fun showPopup(stage: Stage, anchorX: Float, anchorY: Float, fromHeader: Boolean = false) {
 		// Repositioning this menu must not clear the bar's active-menu ownership. Losing that ownership here meant
 		// every subsequent header click opened another popup without closing the previous one.
 		clearPopupPresentation()
 		super.remove()
 		anchorPosition.set(anchorX, anchorY)
+		anchoredToButton = fromHeader
 		shownStage = stage
 		stage.addActor(this)
 		repackPopup()
@@ -161,13 +184,73 @@ class MetaMenu @JvmOverloads constructor(
 		releaseNavigation = injectOrNull<UiControlHelper>()?.focusTransientControls(this, onBack = ::closeFromItem)
 	}
 
+	override fun act(delta: Float) {
+		super.act(delta)
+		val stage = shownStage ?: return
+		if (anchoredToButton) openButton.localToStageCoordinates(buttonPosition.setZero())
+		if (stage.width != stageWidth || stage.height != stageHeight ||
+			anchoredToButton && buttonPosition != anchorPosition) {
+			if (anchoredToButton) anchorPosition.set(buttonPosition)
+			repackPopup()
+		}
+	}
+
 	internal fun repackPopup() {
 		val stage = stage ?: return
 		if (shownStage !== stage) return
-		pack()
-		val popupX = anchorPosition.x.coerceIn(0f, (stage.width - width).coerceAtLeast(0f))
-		val popupY = (anchorPosition.y - height).coerceIn(0f, (stage.height - height).coerceAtLeast(0f))
-		setPosition(popupX, popupY)
+		stageWidth = stage.width
+		stageHeight = stage.height
+		val naturalHeight = overflow?.let { it.rows.prefHeight + padTop + padBottom } ?: prefHeight
+		val below = anchorPosition.y.coerceIn(0f, stageHeight)
+		val above = (stageHeight - below - if (anchoredToButton) openButton.height else 0f).coerceAtLeast(0f)
+		val openDown = naturalHeight <= below || below >= above
+		val available = if (openDown) below else above
+		if (naturalHeight > available && overflow == null) {
+			val region = Overflow()
+			moveRows(this, region.rows)
+			add(region.pane).minSize(0f).grow()
+			overflow = region
+		} else if (naturalHeight <= available) {
+			restoreRows()
+		}
+		val naturalWidth = overflow?.let {
+			val style = it.pane.style
+			val bar = maxOf(style.vScroll?.minWidth ?: 0f, style.vScrollKnob?.minWidth ?: 0f)
+			it.rows.prefWidth + MetaSpacing.SM + bar + padLeft + padRight
+		} ?: prefWidth
+		setSize(minOf(stageWidth, naturalWidth), minOf(naturalHeight, available))
+		setPosition(anchorPosition.x.coerceIn(0f, stageWidth - width), if (openDown) below - height else stageHeight - above)
+		validate()
+		if (overflow != null) {
+			val selected = injectOrNull<UiControlHelper>()?.selectedActor
+			if (selected != null && selected.isDescendantOf(this)) selected.scrollIntoView(buttonPosition)
+		}
+	}
+
+	// Keep the menu itself as the stage popup and navigation root. Only change the rows' parent
+	// when crossing the overflow threshold, preserving item identity, listeners and shortcuts.
+	private fun moveRows(from: Table, to: Table) {
+		val children = from.children
+		val count = children.size
+		val snapshot = children.begin()
+		try {
+			from.clearChildren()
+			for (i in 0 until count) to.addMenuRow(snapshot[i])
+		} finally {
+			children.end()
+		}
+	}
+
+	private fun restoreRows() {
+		val region = overflow ?: return
+		overflow = null
+		clearChildren()
+		moveRows(region.rows, this)
+	}
+
+	override fun clearChildren(unfocus: Boolean) {
+		overflow = null
+		super.clearChildren(unfocus)
 	}
 
 	internal fun hidePopup() {
@@ -199,6 +282,7 @@ class MetaMenu @JvmOverloads constructor(
 		shownStage = null
 		openValue.value = false
 		openButton.active = false
+		restoreRows()
 	}
 
 	internal fun closeFromItem() {
@@ -224,12 +308,25 @@ class MetaMenuItem private constructor(
 	text: String,
 	icon: Drawable?,
 	fontSize: Int,
-) : Button(menuItemStyle()) {
+) : Button(menuItemStyle()), MetaFocusable {
+	// Draw focus with the row so scrolling clips the highlight along with its label.
+	private val focusStyle = MetaButtonFocusStyle(this, style) { base ->
+		ButtonStyle(base).apply {
+			up = MetaSkin.skin().optional("meta.menu.item.focus", Drawable::class.java) ?: base.down
+			over = up
+		}
+	}
+
+	override fun setMetaFocused(focused: Boolean) = focusStyle.setFocused(focused)
+
 	val disabledValue: Signal<Boolean> = signal(false)
 	@Suppress("unused")
 	private val disabledBinding = disabledValue.subscribe { setDisabled(disabledValue.peek()) }
 	internal var owner: MetaMenu? = null
-	private val label = MetaLabel(text, fontSize, MetaColor.TEXT).apply { setAlignment(Align.left) }
+	private val label = MetaLabel(text, fontSize, MetaColor.TEXT).apply {
+		setAlignment(Align.left)
+		setEllipsis(true)
+	}
 	private val shortcutCell: Cell<Actor>
 	private var shortcutPrompt: MetaInputPrompt? = null
 
@@ -269,7 +366,7 @@ class MetaMenuItem private constructor(
 		left()
 		if (icon != null) add(Image(icon)).size(icon.minWidth, icon.minHeight).padLeft(MetaSpacing.SM).padRight(MetaSpacing.XS)
 		else add().width(MetaSpacing.SM)
-		add(label).left().growX().padRight(MetaSpacing.SM)
+		add(label).left().minWidth(0f).growX().padRight(MetaSpacing.SM)
 		shortcutCell = add().right()
 		cursorPointer()
 		addListener(object : ClickListener() {

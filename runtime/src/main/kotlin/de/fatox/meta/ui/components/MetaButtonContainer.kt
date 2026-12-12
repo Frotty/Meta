@@ -15,13 +15,14 @@ import de.fatox.meta.ui.MetaSkin
  * buttons retain ownership of their own presses instead of activating this container.
  */
 open class MetaButtonContainer(
-	tier: MetaButtonTier = MetaButtonTier.SECONDARY,
+	private val tier: MetaButtonTier = MetaButtonTier.SECONDARY,
 ) :
 	Button(MetaSkin.buttonStyle(tier)),
 	MetaFocusable {
 	private val focusStyle = MetaButtonFocusStyle(this, style, MetaSkin::focusedButtonStyle)
 	private val disabledTint = MetaDisabledTint(this)
 	private val buttonModel = MetaButtonModel(this, disabledTint)
+	private var listRow = false
 
 	val checkedValue = buttonModel.checkedValue
 	val disabledValue = buttonModel.disabledValue
@@ -30,9 +31,30 @@ open class MetaButtonContainer(
 		cursorPointer()
 		addListener(object : ChangeListener() {
 			override fun changed(event: ChangeEvent, actor: Actor) {
-				buttonModel.syncChecked()
+				// Button toggles itself before click handlers run. A list owns its selection, including on repeated
+				// activation of the same item. Keep the existing state until the list chooses the next selection.
+				if (listRow && actor === this@MetaButtonContainer) isChecked = checkedValue.peek()
+				else buttonModel.syncChecked()
 			}
 		})
+	}
+
+	internal fun useListRowStyle() {
+		listRow = true
+		setProgrammaticChangeEvents(false)
+		val row = MetaSkin.skin().optional(MetaSkin.LIST_ROW, ButtonStyle::class.java) ?: return
+		// Apply the divider only to standard tertiary rows. Adapters may supply custom artwork or stronger tiers.
+		val base = style
+		val presentation = when {
+			tier == MetaButtonTier.TERTIARY && base === MetaSkin.buttonStyle(tier) -> row
+			base.checked != null -> base
+			else -> ButtonStyle(base).apply {
+				checked = row.checked
+				checkedOver = base.checkedOver ?: row.checkedOver
+				checkedFocused = base.checkedFocused ?: row.checkedFocused
+			}
+		}
+		focusStyle.install(presentation)
 	}
 
 	override fun childrenChanged() {

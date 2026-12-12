@@ -2,11 +2,11 @@ package de.fatox.meta.playground
 
 import com.badlogic.gdx.utils.Align
 import de.fatox.meta.api.extensions.tooltip
-import de.fatox.meta.ui.MetaButtonTier
 import de.fatox.meta.ui.MetaColor
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
-import de.fatox.meta.ui.components.MetaButtonContainer
+import de.fatox.meta.ui.components.MetaActionList
+import de.fatox.meta.ui.components.MetaActionRow
 import de.fatox.meta.ui.components.MetaCheckBox
 import de.fatox.meta.ui.components.MetaIcon
 import de.fatox.meta.ui.components.MetaIconButton
@@ -49,30 +49,27 @@ class DockToolsPlaygroundWindow : MetaWindow("Tools", resizable = true, closeBut
 class DockLayersPlaygroundWindow : MetaWindow("Layers", resizable = true, closeButton = true) {
 	init {
 		setDefaultSize(250f, 420f)
-		val layers = MetaTable().apply {
-			top().left()
-			pad(MetaSpacing.SM)
-			defaults().growX().padBottom(MetaSpacing.XS)
-			layer("Lighting", "ri-sun-line")
-			layer("Gameplay", "ri-gamepad-line")
-			layer("Foreground", "ri-stack-line")
-			layer("Collision", "ri-shape-line")
-			layer("Background", "ri-image-line")
-			layer("Guides", "ri-layout-grid-line")
-			layer("Annotations", "ri-information-line")
+		val layers = MetaActionList<Pair<String, String>> { (label, icon), select ->
+			MetaActionRow(
+				label,
+				leading = MetaIcon(icon, 18, MetaColor.TEXT_MUTED.cpy()),
+				trailing = MetaImageButton("ri-eye-line", size = 18).apply {
+					momentary = false
+					tooltip("Toggle $label visibility")
+				},
+				interactiveTrailing = true,
+			).onActivate(select)
 		}
-		contentTable.add(MetaScrollPane(layers)).grow()
-	}
-
-	private fun MetaTable.layer(label: String, icon: String) {
-		add(MetaButtonContainer(MetaButtonTier.TERTIARY).apply {
-			left()
-			add(MetaIcon(icon, 18, MetaColor.TEXT_MUTED.cpy())).size(28f)
-			add(MetaLabel(label, MetaType.CAPTION, MetaColor.TEXT).apply { setAlignment(Align.left) }).growX()
-			add(MetaImageButton("ri-eye-line", size = 18).apply {
-				tooltip("Toggle $label visibility")
-			}).size(30f)
-		}).height(36f).row()
+		layers.submit(listOf(
+			"Lighting" to "ri-sun-line",
+			"Gameplay" to "ri-gamepad-line",
+			"Foreground" to "ri-stack-line",
+			"Collision" to "ri-shape-line",
+			"Background" to "ri-image-line",
+			"Guides" to "ri-layout-grid-line",
+			"Annotations" to "ri-information-line",
+		))
+		contentTable.add(layers).grow().pad(MetaSpacing.SM)
 	}
 }
 
@@ -84,10 +81,7 @@ class DockInspectorPlaygroundWindow : MetaWindow("Inspector", resizable = true, 
 		contentTable.add(MetaLabel("SELECTION", MetaType.CAPTION, MetaColor.ACCENT).apply { setAlignment(Align.left) }).row()
 		contentTable.add(MetaInputLayout.field("Name", "Portal frame")).row()
 		contentTable.add(MetaInputLayout.field("Position", "128, 64")).row()
-		contentTable.add(MetaTable().apply {
-			add(MetaCheckBox(initialChecked = true)).size(28f).padRight(MetaSpacing.SM)
-			add(MetaLabel("Visible in editor", MetaType.CAPTION, MetaColor.TEXT).apply { setAlignment(Align.left) }).growX()
-		}).row()
+		contentTable.add(MetaCheckBox("Visible in editor", initialChecked = true)).row()
 	}
 }
 

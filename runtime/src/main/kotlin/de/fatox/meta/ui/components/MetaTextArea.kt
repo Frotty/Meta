@@ -35,8 +35,10 @@ open class MetaTextArea @JvmOverloads constructor(
 	prefRows: Float = DEFAULT_PREF_ROWS,
 ) : TextArea(text, MetaTextField.textFieldStyle(fontSize, fontProvider, MetaSkin.TEXT_AREA)), MetaFocusable, FontRefreshable {
 	private val validators = Array<MetaInputValidator>()
-	private val validStyle = MetaTextField.textFieldStyle(fontSize, fontProvider, MetaSkin.TEXT_AREA)
+	private val validStyle = style
+	private val focusedStyle = MetaSkin.focusedTextFieldStyle(validStyle)
 	private val invalidStyle = MetaTextField.textFieldStyle(fontSize, fontProvider, MetaSkin.TEXT_FIELD_ERROR)
+	private var metaFocused = false
 	private val fontTracker = FontGenerationTracker(fontProvider)
 	private val placeholderLayout = GlyphLayout()
 	private var metaInitialized = false
@@ -55,7 +57,6 @@ open class MetaTextArea @JvmOverloads constructor(
 
 	init {
 		metaInitialized = true
-		style = validStyle
 		setPrefRows(prefRows)
 		if (placeholder.isNotEmpty()) setMessageText(placeholder)
 		cursorText()
@@ -68,7 +69,18 @@ open class MetaTextArea @JvmOverloads constructor(
 	}
 
 	override fun setMetaFocused(focused: Boolean) {
-		stage?.keyboardFocus = if (focused) this else stage?.keyboardFocus?.takeUnless { it === this }
+		// Navigation previews the field. A click or Confirm starts Scene2D's native caret editing.
+		metaFocused = focused
+		updateStyle()
+	}
+
+	private fun updateStyle() {
+		val next = when {
+			!isInputValid -> invalidStyle
+			metaFocused -> focusedStyle
+			else -> validStyle
+		}
+		if (style !== next) style = next
 	}
 
 	override fun refreshFont() {
@@ -76,6 +88,8 @@ open class MetaTextArea @JvmOverloads constructor(
 		fontTracker.markFresh()
 		validStyle.font = font
 		validStyle.messageFont = font
+		focusedStyle.font = font
+		focusedStyle.messageFont = font
 		invalidStyle.font = font
 		invalidStyle.messageFont = font
 		setStyle(style)
@@ -111,8 +125,7 @@ open class MetaTextArea @JvmOverloads constructor(
 		refreshFontIfStale()
 		batch {
 			inputValidValue.value = valid
-			val next = if (valid) validStyle else invalidStyle
-			if (style !== next) style = next
+			updateStyle()
 		}
 	}
 

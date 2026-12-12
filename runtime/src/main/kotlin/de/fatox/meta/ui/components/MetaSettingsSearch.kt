@@ -1,10 +1,12 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.utils.Align
+import de.fatox.meta.injection.MetaInject.Companion.injectOrNull
 import de.fatox.meta.reactive.Disposable
 import de.fatox.meta.reactive.ReactiveScope
 import de.fatox.meta.ui.MetaColor
 import de.fatox.meta.ui.MetaType
+import de.fatox.meta.ui.UiControlHelper
 
 /** An indexed setting. [open] dismisses results, mounts the destination tab and returns its target row. */
 class MetaSettingsSearchEntry(
@@ -16,13 +18,15 @@ class MetaSettingsSearchEntry(
 
 /**
  * Search results across settings tabs. The caller can place this view beside or in place of existing tab content.
- * Selecting a result runs its navigation callback synchronously, then scrolls to and highlights the returned row.
+ * Selecting a result mounts and highlights the returned row, then hands navigation to its first enabled control.
  */
 class MetaSettingsSearch @JvmOverloads constructor(emptyMessage: String = "No matching settings") : MetaStack() {
 	private val results = MetaActionList<MetaSettingsSearchEntry> { entry, _ ->
 		MetaActionRow(title = entry.title, subtitle = entry.section, density = MetaActionRowDensity.COMFORTABLE)
 			.onActivate {
-				if (entry in matches) entry.open()?.reveal()
+				if (entry !in matches) return@onActivate
+				val target = entry.open() ?: return@onActivate
+				if (target.reveal()) injectOrNull<UiControlHelper>()?.focusRevealedRow(target)
 			}.apply { setSearchHighlight(query) }
 	}
 	private val emptyState = MetaLabel(emptyMessage, MetaType.BODY, MetaColor.TEXT_MUTED).apply {

@@ -57,13 +57,13 @@ class SliderWithButtons(
 		if (!vertical) {
 			addItem(decrementButton, basisWidth = MetaControlSize.STANDARD.iconTarget,
 				basisHeight = MetaControlSize.STANDARD.iconTarget, shrink = 0f)
-			addItem(metaSlider, grow = 1f, minWidth = 0f)
+			addItem(metaSlider, grow = 1f, minWidth = 0f, basisHeight = MetaControlSize.STANDARD.height)
 			addItem(incrementButton, basisWidth = MetaControlSize.STANDARD.iconTarget,
 				basisHeight = MetaControlSize.STANDARD.iconTarget, shrink = 0f)
 		} else {
 			addItem(incrementButton, basisWidth = MetaControlSize.STANDARD.iconTarget,
 				basisHeight = MetaControlSize.STANDARD.iconTarget, shrink = 0f)
-			addItem(metaSlider, grow = 1f, minHeight = 0f)
+			addItem(metaSlider, grow = 1f, minHeight = 0f, basisWidth = MetaControlSize.STANDARD.height)
 			addItem(decrementButton, basisWidth = MetaControlSize.STANDARD.iconTarget,
 				basisHeight = MetaControlSize.STANDARD.iconTarget, shrink = 0f)
 		}

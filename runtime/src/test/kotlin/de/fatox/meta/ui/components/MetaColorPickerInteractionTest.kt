@@ -22,6 +22,7 @@ import com.badlogic.gdx.utils.viewport.Viewport
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.injection.MetaInject.Companion.global
+import de.fatox.meta.input.MetaUiAction
 import de.fatox.meta.test.GdxTestEnvironment
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.layout.MetaLayout
@@ -29,6 +30,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -289,6 +291,8 @@ internal class MetaColorPickerInteractionTest {
 		}
 		control.validate()
 
+		assertTrue(control.slider.handleMetaUiAction(MetaUiAction.CONFIRM))
+		val committed = control.committedSignal.peekFloat()
 		val press = control.slider.localToStageCoordinates(Vector2(75f, 18f))
 		val target = stage.hit(press.x, press.y, true)
 		assertSame(control.slider, target)
@@ -302,11 +306,14 @@ internal class MetaColorPickerInteractionTest {
 		}
 		target.fire(pressEvent)
 		assertTrue(pressEvent.isHandled)
+		assertFalse(control.slider.isAdjusting)
 
 		val drag = control.slider.localToStageCoordinates(Vector2(240f, 18f))
 		assertTrue(stage.touchDragged(drag.x.toInt(), (stage.viewport.screenHeight - drag.y).toInt(), 0))
+		assertEquals(committed, control.committedSignal.peekFloat())
 		assertTrue(stage.touchUp(drag.x.toInt(), (stage.viewport.screenHeight - drag.y).toInt(), 0, 0))
 		assertTrue(control.valueValue.value > 0.7f)
+		assertEquals(control.valueValue.value, control.committedSignal.peekFloat())
 
 		stage.dispose()
 		control.dispose()

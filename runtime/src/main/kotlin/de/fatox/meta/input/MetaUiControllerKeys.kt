@@ -1,5 +1,17 @@
 package de.fatox.meta.input
 
+import com.badlogic.gdx.InputProcessor
+
+/** Navigation cursors need the originating player. Other processors still receive the ordinary key. */
+internal interface ControllerKeyProcessor {
+	fun controllerKey(player: MetaPlayer, keycode: Int, down: Boolean)
+}
+
+internal fun InputProcessor.dispatchKey(keycode: Int, down: Boolean, controllerPlayer: MetaPlayer?) {
+	if (controllerPlayer != null && this is ControllerKeyProcessor) controllerKey(controllerPlayer, keycode, down)
+	else if (down) keyDown(keycode) else keyUp(keycode)
+}
+
 /**
  * Encodes controller actions for non-primary players onto Meta's existing input-processor path.
  *
@@ -24,6 +36,16 @@ internal object MetaUiControllerKeys {
 		val encoded = keycode - BASE
 		if (encoded / actionCount != player.index) return null
 		return MetaUiAction.entries.getOrNull(encoded % actionCount)
+	}
+
+	/** Decode translated pad input independently of any changes to the keyboard profile. */
+	fun controllerActionFor(player: MetaPlayer, keycode: Int, bindings: MetaUiInputBindings): MetaUiAction? {
+		if (player != MetaPlayer.ONE) return actionFor(player, keycode)
+		for (index in MetaUiAction.entries.indices) {
+			val action = MetaUiAction.entries[index]
+			if (bindings.canonicalKeyFor(action) == keycode) return action
+		}
+		return null
 	}
 
 	fun playerFor(keycode: Int): MetaPlayer? {
