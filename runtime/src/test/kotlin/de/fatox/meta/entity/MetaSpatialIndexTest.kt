@@ -240,6 +240,18 @@ class MetaSpatialIndexTest {
 	}
 
 	@Test
+	fun `a finite query widened past float limits keeps all covered cells in slot order`() {
+		val index = MetaSpatialIndex(cellSize = 1f)
+		val positions = floatArrayOf(100f, -32f, 0f, 8f)
+		index.update(positions, positions, positions.size)
+		val seen = ArrayList<Int>()
+		val edge = Float.MAX_VALUE
+		index.forEachInBounds(-edge, -edge, edge, edge, margin = edge) { seen.add(it) }
+		assertEquals(listOf(0, 1, 2, 3), seen)
+		assertEquals(Long.MAX_VALUE, index.cellsSpanned(-edge, -edge, edge, edge, margin = edge))
+	}
+
+	@Test
 	fun `spanning cost survives coordinates that overflow an int cell index`() {
 		// The method exists to warn a caller off a ruinous query, so it is the one place an arithmetic wrap is
 		// worst: subtracting Int cell indices near the extremes produces a small or negative span, telling the
@@ -277,12 +289,14 @@ class MetaSpatialIndexTest {
 			val xs = FloatArray(count) { random.nextInt(-500, 500).toFloat() + random.nextFloat() }
 			val ys = FloatArray(count) { random.nextInt(-500, 500).toFloat() + random.nextFloat() }
 
-			val direct = MetaSpatialIndex(cellSize = 64f)
+			// Cover both the sorted bucket walk and the direct scan for wide queries.
+			val cellSize = if (it % 2 == 0) 256f else 64f
+			val direct = MetaSpatialIndex(cellSize = cellSize)
 			direct.update(xs, ys, count)
 
 			// The same final scene, reached after four frames of wandering, so most entities have been unlinked
 			// and re-linked a different number of times and land in their chains in a different order.
-			val wandered = MetaSpatialIndex(cellSize = 64f)
+			val wandered = MetaSpatialIndex(cellSize = cellSize)
 			val wanderX = FloatArray(count)
 			val wanderY = FloatArray(count)
 			repeat(4) {
