@@ -23,15 +23,19 @@ import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.shader.MetaFullscreenShader
 import de.fatox.meta.shader.MetaShaderComposer
 import de.fatox.meta.shader.MetaShaderLibrary
+import de.fatox.meta.shader.ShaderComposition
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.RecordingUiManager
 import de.fatox.meta.test.toastStage
 import de.fatox.meta.ui.MetaEditorUI
 import de.fatox.meta.ui.components.MetaIconTextButton
+import de.fatox.meta.ui.components.MetaSelectBox
 import de.fatox.meta.ui.components.MetaTextButton
 import de.fatox.meta.ui.dialogs.ShaderWizardDialog
 import de.fatox.meta.ui.tabs.SceneTab
+import de.fatox.meta.ui.tabs.WelcomeTab
 import de.fatox.meta.ui.windows.AssetDiscovererWindow
+import de.fatox.meta.ui.windows.ShaderComposerWindow
 import java.nio.file.Path
 import kotlin.reflect.KClass
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,6 +49,51 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class MetaProjectManagerTest {
+	@Test
+	fun `blank project names cannot create or replace project metadata`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			val root = FileHandle(directory.toFile())
+			val blank = MetaProjectData("   ")
+			assertThrows(IllegalArgumentException::class.java) { manager.newProject(root, blank) }
+			manager.newProject(root, MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			manager.loadProject(project)
+			assertThrows(IllegalArgumentException::class.java) { manager.saveProject(blank) }
+			assertEquals("Project", manager.loadProject(project)?.name)
+		}
+	}
+
+	@Test
+	fun `shader names cannot create files outside the flat discovery lists`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			manager.newProject(FileHandle(directory.toFile()), MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			project.child("src/test.vert").writeString("void main() {}", false)
+			project.child("src/test.frag").writeString("void main() {}", false)
+			manager.loadProject(project)
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			val library = MetaInject.inject<MetaShaderLibrary>()
+			for (name in listOf("Night/Rain", "Night\\Rain")) {
+				assertThrows(IllegalArgumentException::class.java) { composer.newShaderComposition(name) }
+				assertThrows(IllegalArgumentException::class.java) {
+					library.newShader(GLShaderData(name, "src/test.vert", "src/test.frag"))
+				}
+			}
+			assertFalse(project.child("meta/compositions/Night").exists())
+			assertFalse(project.child("meta/shaders/Night").exists())
+		}
+	}
+
+	@Test
+	fun `opening the welcome tab does not require writable recent projects storage`(@TempDir directory: Path) {
+		withEditor(directory) { _, _ ->
+			val settings = FileHandle(directory.resolve("settings").toFile())
+			settings.writeString("This path cannot be a directory", false)
+			assertEquals("Home", WelcomeTab().tabTitle)
+			assertEquals("This path cannot be a directory", settings.readString())
+		}
+	}
+
 	@Test
 	fun `an unwritable recent projects directory does not prevent opening a project`(@TempDir directory: Path) {
 		withEditor(directory) { manager, editor ->
@@ -168,6 +217,52 @@ class MetaProjectManagerTest {
 			wizard.remove()
 			fileButton.click()
 			assertEquals(listOf(file), opened)
+		}
+	}
+
+	@Test
+	fun `editing a copied composition saves the opened file and preserves the original`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			manager.newProject(FileHandle(directory.toFile()), MetaProjectData("Project"))
+			val project = manager.currentProjectRoot
+			val original = project.child("meta/compositions/original.mco")
+			val copy = original.sibling("copy.mco")
+			val contents = Json().toJson(MetaShaderCompData("original"))
+			original.writeString(contents, false)
+			original.copyTo(copy)
+			manager.loadProject(project)
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			val copiedComposition = checkNotNull(composer.getComposition("copy"))
+			composer.currentComposition = checkNotNull(composer.getComposition("original"))
+			val window = ShaderComposerWindow().also(toastStage()::addActor)
+			try {
+				val selector = window.findDescendant { it is MetaSelectBox<*> } as MetaSelectBox<*>
+				selector.selectedIndex = (0 until selector.items.size).first { selector.items[it].toString() == "copy" }
+				assertSame(copiedComposition, composer.currentComposition)
+				composer.addRenderBuffer(RenderBufferData())
+				assertEquals(contents, original.readString())
+				assertEquals(1, Json().fromJson(MetaShaderCompData::class.java, copy).renderBuffers.size)
+			} finally {
+				window.remove()
+				copiedComposition.dispose()
+			}
+		}
+	}
+
+	@Test
+	fun `scene paths prefer exact composition filenames on case-sensitive projects`(@TempDir directory: Path) {
+		withEditor(directory) { manager, _ ->
+			manager.newProject(FileHandle(directory.toFile()), MetaProjectData("Project"))
+			manager.loadProject(manager.currentProjectRoot)
+			val composer = MetaInject.inject<MetaShaderComposer>()
+			val folder = manager.currentProjectRoot.child("meta/compositions")
+			val upper = ShaderComposition(folder.child("City.mco"), MetaShaderCompData("City"))
+			val lower = ShaderComposition(folder.child("city.mco"), MetaShaderCompData("city"))
+			composer.addComposition(upper)
+			composer.addComposition(lower)
+			assertSame(lower, composer.getComposition("meta\\compositions\\city.mco"))
+			assertSame(upper, composer.getComposition("City"))
+			assertSame(upper, composer.getComposition("CITY"))
 		}
 	}
 

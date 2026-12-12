@@ -50,10 +50,22 @@ tasks.register('runMetaUiPlayground', JavaExec) {
 	}
 }
 
+// The graphics probe is an executable. Keeping it in src/test makes Gradle expect a discoverable test.
+sourceSets {
+	graphicsSmoke {
+		compileClasspath += main.output + main.compileClasspath
+		runtimeClasspath += main.runtimeClasspath
+	}
+}
+
+tasks.named('check') {
+	dependsOn tasks.named('graphicsSmokeClasses')
+}
+
 tasks.register('verifyEditorGraphics', JavaExec) {
 	group = 'verification'
 	description = 'Checks the bundled editor shader and reads back resized framebuffers in a hidden desktop window.'
-	classpath = sourceSets.test.runtimeClasspath
+	classpath = sourceSets.graphicsSmoke.runtimeClasspath
 	mainClass = 'de.fatox.meta.desktop.EditorGraphicsSmokeKt'
 	workingDir = rootProject.file('assets').path
 	jvmArgs rootProject.ext.metaJava25JvmArgs

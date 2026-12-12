@@ -225,7 +225,8 @@ class MetaSoundCluster(
 					if (effectiveBaseVolume() > 0f) {
 						val pitch = 1f + MathUtils.random(-definition.randomPitchRange, definition.randomPitchRange)
 						handleId = definition.sound.loop(0f, pitch, 0f)
-						started = true
+						// No free audio source yet. A later update can schedule another attempt.
+						started = handleId != -1L
 					}
 					pendingStart = null
 				}

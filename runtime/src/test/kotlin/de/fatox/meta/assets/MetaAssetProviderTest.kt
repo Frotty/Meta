@@ -145,12 +145,7 @@ class MetaAssetProviderTest {
 		val file = root.child("staged.png")
 		val provider = MetaAssetProvider()
 		try {
-			val image = Pixmap(512, 512, Pixmap.Format.RGBA8888)
-			try {
-				PixmapIO.writePNG(file, image)
-			} finally {
-				image.dispose()
-			}
+			writeStagedTexture(file)
 			provider.loadRawAssetsFromFolder(root)
 			provider.load(file.name(), Texture::class.java)
 			// Stop at the boundary between the libGDX allocation and Meta's incremental pixel upload.
@@ -164,6 +159,62 @@ class MetaAssetProviderTest {
 			assertTrue(provider.update(0))
 		} finally {
 			provider.dispose()
+			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `disposing during texture decoding also releases uploads produced at shutdown`(@TempDir directory: File) {
+		MetaHeadlessUi.install()
+		val root = FileHandle(directory)
+		val provider = MetaAssetProvider()
+		val uploads = MetaAssetProvider::class.java.getDeclaredField("stagedTextureUploads").run {
+			isAccessible = true
+			get(provider) as StagedTextureUploads
+		}
+		try {
+			try {
+				writeStagedTexture(root.child("staged.png"))
+				provider.loadRawAssetsFromFolder(root)
+				provider.load("staged.png", Texture::class.java)
+				// One libGDX update submits the worker. Disposal must now run loadSync to drain that task.
+				assertFalse(assetManagerOf(provider).update())
+				assertTrue(uploads.isEmpty)
+			} finally {
+				provider.dispose()
+			}
+			assertTrue(uploads.isEmpty, "Shutdown left native pixmaps in the upload queue")
+		} finally {
+			uploads.dispose()
+			MetaHeadlessUi.dispose()
+		}
+	}
+
+	@Test
+	fun `a failed blocking load leaves earlier atlas pages usable`(@TempDir directory: File) {
+		MetaHeadlessUi.install()
+		val root = FileHandle(directory)
+		try {
+			writeStagedTexture(root.child("sheet.png"))
+			root.child("sheet.atlas").writeString("sheet.png\nsize: 512, 512\nmy_frame\n  bounds: 0, 0, 1, 1\n", false)
+			for (finishAll in listOf(false, true)) {
+				val provider = MetaAssetProvider()
+				try {
+					provider.loadRawAssetsFromFolder(root)
+					provider.load("sheet.atlas", TextureAtlas::class.java)
+					provider.load("missing.png", Pixmap::class.java)
+					assertFailsWith<GdxRuntimeException> {
+						if (finishAll) provider.finish() else provider.getResource("missing.png", Pixmap::class.java)
+					}
+					assertTrue(provider.isLoaded("sheet.atlas", TextureAtlas::class.java))
+					assertTrue(provider.isLoaded("sheet.png", Texture::class.java), "Atlas page still awaiting upload")
+					assertEquals(1, provider.loadAnimationFrames("my_frame").size)
+					assertTrue(provider.update(0))
+				} finally {
+					provider.dispose()
+				}
+			}
+		} finally {
 			MetaHeadlessUi.dispose()
 		}
 	}
@@ -419,6 +470,15 @@ class MetaAssetProviderTest {
 			file: FileHandle,
 			parameter: AssetLoaderParameters<BlockedAsset>?,
 		): BlockedAsset = BlockedAsset()
+	}
+
+	private fun writeStagedTexture(file: FileHandle) {
+		val image = Pixmap(512, 512, Pixmap.Format.RGBA8888)
+		try {
+			PixmapIO.writePNG(file, image)
+		} finally {
+			image.dispose()
+		}
 	}
 
 	private fun assetManagerOf(provider: MetaAssetProvider): AssetManager {

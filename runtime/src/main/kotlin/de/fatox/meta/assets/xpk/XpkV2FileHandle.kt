@@ -2,6 +2,7 @@ package de.fatox.meta.assets.xpk
 
 import com.badlogic.gdx.Files
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.utils.GdxRuntimeException
 import de.fatox.meta.assets.assetPathKey
 import java.io.InputStream
 
@@ -93,7 +94,12 @@ class XpkV2DirectoryHandle internal constructor(
 
 	override fun length(): Long = 0L
 
+	// FileHandle's Internal reader would otherwise try the working directory and classpath.
+	override fun read(): InputStream = throw GdxRuntimeException("XPK entry not found: $directoryPath")
+
 	override fun list(): kotlin.Array<FileHandle> = emptyArray()
+
+	override fun sibling(name: String?): FileHandle = parent().child(name.orEmpty())
 
 	override fun child(name: String): FileHandle {
 		val combined = if (directoryPath.isEmpty()) name else "$directoryPath/$name"

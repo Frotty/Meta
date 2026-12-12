@@ -63,8 +63,10 @@ class MetaGrid(
 		}
 	var horizontalAlign: MetaFlexAlign = horizontalAlign
 		set(value) {
+			if (field == value) return
 			field = value
-			invalidate()
+			// A new assigned width can change the preferred height of a wrapping child.
+			invalidateHierarchy()
 		}
 	var verticalAlign: MetaFlexAlign = verticalAlign
 		set(value) {
@@ -102,15 +104,15 @@ class MetaGrid(
 		invalidateHierarchy()
 	}
 
-	override fun removeActor(actor: Actor): Boolean {
+	override fun removeActorAt(index: Int, unfocus: Boolean): Actor {
+		val actor = super.removeActorAt(index, unfocus)
 		itemSpecs.remove(actor)
-		return super.removeActor(actor).also { if (it) invalidateHierarchy() }
+		return actor
 	}
 
-	override fun clearChildren() {
+	override fun clearChildren(unfocus: Boolean) {
 		itemSpecs.clear()
-		super.clearChildren()
-		invalidateHierarchy()
+		super.clearChildren(unfocus)
 	}
 
 	override fun layout() {

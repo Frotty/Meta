@@ -387,6 +387,25 @@ internal class MetaControllerCaptureTest {
 	}
 
 	@Test
+	fun `turning off stick navigation still releases held directions when the stick returns to neutral`() {
+		val axis = bindings.verticalAxis
+		controller.axes[axis] = -1f
+		MetaControllerListener.axisMoved(controller, axis, -1f)
+		assertEquals(listOf(Input.Keys.UP), input.keysDown)
+
+		bindings.axisNavigationEnabled = false
+		controller.axes[axis] = 0f
+		MetaControllerListener.axisMoved(controller, axis, 0f)
+		assertEquals(listOf(Input.Keys.UP), input.keysUp)
+
+		val dpad = controller.mapping.buttonDpadUp
+		MetaControllerListener.buttonDown(controller, dpad)
+		MetaControllerListener.buttonUp(controller, dpad)
+		assertEquals(listOf(Input.Keys.UP, Input.Keys.UP), input.keysDown)
+		assertEquals(input.keysDown, input.keysUp)
+	}
+
+	@Test
 	fun `reversing the stick does not navigate inside a capture opened by the release`() {
 		val axis = bindings.verticalAxis
 		controller.axes[axis] = -1f

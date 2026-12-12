@@ -96,6 +96,7 @@ class MetaProjectManager : ProjectManager {
 			?.takeIf { it.isValid } ?: error("Invalid project metadata")
 
 	private fun writeProject(root: FileHandle, data: MetaProjectData) {
+		require(data.isValid) { "Project name cannot be blank" }
 		createFolders(root)
 		root.child(MetaProjectData.PROJECT_FILE_NAME).writeBytesAtomic(json.toJson(data).toByteArray())
 	}

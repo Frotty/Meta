@@ -21,6 +21,7 @@ import de.fatox.meta.shader.MetaFullscreenShader
 import de.fatox.meta.shader.MetaShaderLibrary
 import kotlin.time.measureTime
 
+/** Run explicitly with verifyEditorGraphics on a desktop with an OpenGL context. */
 fun main() {
 	for (samples in listOf(0, 4)) {
 		val config = Lwjgl3ApplicationConfiguration().apply {

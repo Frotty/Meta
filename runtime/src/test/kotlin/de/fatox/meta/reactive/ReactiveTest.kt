@@ -973,6 +973,23 @@ internal class ReactiveTest {
 	// ----------------------------------------------------------------------------------------- error recovery
 
 	@Test
+	fun `a failed read recovers even when the result equals the last successful value`() {
+		val input = signal("42")
+		val parsed = computed { input().toInt() }
+		assertEquals(42, parsed())
+		input.value = ""
+		val observed = mutableListOf<Int?>()
+		// The view attaches during an incomplete edit and renders a fallback until parsing succeeds.
+		val subscription = effect { observed.add(runCatching { parsed() }.getOrNull()) }
+		try {
+			input.value = "42"
+			assertEquals(listOf(null, 42), observed)
+		} finally {
+			subscription.dispose()
+		}
+	}
+
+	@Test
 	fun `effects depending on a failed computed chain retry when its input changes`() {
 		val source = signal(0)
 		val checked = computed { source().also { check(it >= 0) } }

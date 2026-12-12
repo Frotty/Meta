@@ -33,6 +33,9 @@ interface MetaInputProcessor : InputProcessor {
 	/** Dispatches a synthesized key without treating it as physical keyboard activity. */
 	fun keyDownSynthetic(keycode: Int): Boolean = keyDown(keycode)
 
+	/** Releases a synthesized key independently of a physical keyboard grab for the same keycode. */
+	fun keyUpSynthetic(keycode: Int): Boolean = keyUp(keycode)
+
 	/**
 	 * Dispatches a translated controller key while retaining which local player produced it.
 	 *

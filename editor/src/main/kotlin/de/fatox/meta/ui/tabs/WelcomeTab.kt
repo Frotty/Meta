@@ -3,7 +3,6 @@ package de.fatox.meta.ui.tabs
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.utils.Align
-import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.onClick
 import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.api.ui.showDialog
@@ -51,7 +50,6 @@ class WelcomeTab : MetaTab(false, false) {
 			add(openProjectButton).size(128f, 72f).pad(4f)
 		}
 		visTable.add(actions).padBottom(16f)
-		if (!metaData.has(lastProjectsKey)) metaData.save(lastProjectsKey, Array())
 		val lastProjects = metaData[lastProjectsKey]
 		for (index in 0 until lastProjects.size) {
 			val lastProj = lastProjects[index]

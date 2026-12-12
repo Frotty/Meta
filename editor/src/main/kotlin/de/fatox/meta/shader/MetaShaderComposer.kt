@@ -79,7 +79,9 @@ class MetaShaderComposer {
 	}
 
 	private fun saveComposition(composition: ShaderComposition): FileHandle {
-		return projectManager.save(META_COMP_PATH + composition.data.name + META_COMP_SUFFIX, composition.data)
+		// Copies and renamed files can still carry the original display name.
+		val path = projectManager.relativize(composition.compositionHandle)
+		return projectManager.save(path, composition.data)
 	}
 
 	fun getComposition(compositionPath: String): ShaderComposition? {
@@ -88,14 +90,14 @@ class MetaShaderComposer {
 		if (!path.contains('/')) {
 			path = META_COMP_PATH + path + META_COMP_SUFFIX
 		}
+		var fallback: ShaderComposition? = null
 		for (index in 0 until compositions.size) {
 			val comp = compositions[index]
 			val relativizedPath = projectManager.relativize(comp.compositionHandle).replace('\\', '/')
-			if (relativizedPath.equals(path, ignoreCase = true)) {
-				return comp
-			}
+			if (relativizedPath == path) return comp
+			if (fallback == null && relativizedPath.equals(path, ignoreCase = true)) fallback = comp
 		}
-		return null
+		return fallback
 	}
 
 	fun setType(handle: RenderBufferHandle, intype: RenderBufferData.IN) {
@@ -119,6 +121,7 @@ class MetaShaderComposer {
 	}
 
 	fun newShaderComposition(name: String) {
+		requireShaderFileName(name)
 		val fileHandle = projectManager.currentProjectRoot.child(META_COMP_PATH + name + META_COMP_SUFFIX)
 		require(!fileHandle.exists()) { "A shader composition named '$name' already exists" }
 		val metaShaderCompData = MetaShaderCompData(name)

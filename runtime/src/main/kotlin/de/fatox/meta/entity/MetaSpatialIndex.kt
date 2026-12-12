@@ -261,6 +261,19 @@ class MetaSpatialIndex(
 		val toX = cellIndexOf(maxHorizontal + margin)
 		val fromY = cellIndexOf(minVertical - margin)
 		val toY = cellIndexOf(maxVertical + margin)
+		if (fromX > toX || fromY > toY) return start
+		// A zoomed-out query may span billions of empty cells. Scan the filed slots in order
+		// when there are fewer of them. Check one axis first so the product fits in a Long.
+		val across = toX.toLong() - fromX + 1
+		val down = toY.toLong() - fromY + 1
+		if (across > size || across * down > size) {
+			for (slot in 0 until size) {
+				if (cellX[slot] !in fromX..toX || cellY[slot] !in fromY..toY) continue
+				if (visitTop == visitBuffer.size) growVisitBuffer()
+				visitBuffer[visitTop++] = slot
+			}
+			return start
+		}
 		for (y in fromY..toY) {
 			for (x in fromX..toX) {
 				var slot = headOf(x, y)
@@ -287,8 +300,7 @@ class MetaSpatialIndex(
 	/**
 	 * How many cells an area spans, so a caller can tell a cheap query from a ruinous one.
 	 *
-	 * A query covering more cells than there are entities is slower than testing every entity. A camera zoomed far
-	 * out does exactly that, and it should be visible rather than mysterious.
+	 * When this exceeds the number of entities, the query scans the filed slots directly.
 	 */
 	fun cellsSpanned(
 		minHorizontal: Float,
@@ -352,7 +364,9 @@ class MetaSpatialIndex(
 	@PublishedApi internal fun cellYOf(slot: Int): Int = cellY[slot]
 
 	@PublishedApi
-	internal fun cellIndexOf(coordinate: Float): Int = cellOf(coordinate)
+	internal fun cellIndexOf(coordinate: Float): Int =
+		// Adding the margin can overflow even with finite inputs. Keep the outermost cells in bounds.
+		cellOf(coordinate.coerceIn(-Float.MAX_VALUE, Float.MAX_VALUE))
 
 	/**
 	 * Which cell a coordinate falls in.

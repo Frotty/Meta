@@ -2,14 +2,46 @@ package de.fatox.meta.api.model
 
 import com.badlogic.gdx.Application
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.files.FileHandle
+import de.fatox.meta.assets.MetaData
+import de.fatox.meta.audioVideoDataKey
+import de.fatox.meta.injection.MetaInject
+import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.test.MetaHeadlessUi
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 internal class MetaAudioVideoDataTest {
+	@Test
+	fun `a settings change made by a subscriber survives a restart`(@TempDir temp: File) {
+		val previous = MetaAudioVideoState.current()
+		val root = FileHandle(temp)
+		MetaInject.global(clear = true) {
+			singleton("gameName") { "Test" }
+			singleton { MetaData(root) }
+		}
+		MetaAudioVideoState.initialize(MetaAudioVideoData(maxFps = 60))
+		val subscription = MetaAudioVideoState.state.subscribe {
+			if (MetaAudioVideoState.current().maxFps > 144) MetaAudioVideoState.update { maxFps = 144 }
+		}
+		try {
+			MetaAudioVideoState.update { maxFps = 240 }
+			assertEquals(144, MetaAudioVideoState.current().maxFps)
+			val reloaded = MetaData(root).get(audioVideoDataKey, MetaAudioVideoData::class)
+			assertEquals(144, reloaded.maxFps)
+		} finally {
+			subscription.dispose()
+			MetaAudioVideoState.initialize(previous)
+			MetaInject.global(clear = true) {}
+		}
+	}
+
 	@Test
 	fun `legacy fullscreen settings without saved window bounds keep the first use fallback`() {
 		val previous = MetaAudioVideoState.current()

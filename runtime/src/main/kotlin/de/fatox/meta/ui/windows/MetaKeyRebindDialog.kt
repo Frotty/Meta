@@ -75,7 +75,7 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 
 	private val metaInput: MetaInputProcessor by lazyInject()
 
-	private var rebindProcessor: RebindProcessor? = null
+	private val rebindProcessor = RebindProcessor(this)
 
 	/**
 	 * Held in a field, not passed as `::onButton`. A method reference allocates a fresh object per evaluation, so
@@ -104,10 +104,8 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 		// Before the grab, so a dialog reused for a second binding cannot be read as still holding the first.
 		capturedSignal.value = null
 		super.show()
-		// Guard against double show: only ever hold ONE pushed grab, so onHidden can pop exactly what we pushed.
-		if (rebindProcessor == null) {
-			rebindProcessor = RebindProcessor(this).also { metaInput.pushExclusiveProcessor(it) }
-		}
+		// The manager may have reset the grab before re-showing this still-attached dialog.
+		if (metaInput.exclusiveProcessor !== rebindProcessor) metaInput.pushExclusiveProcessor(rebindProcessor)
 		// Unconditional: see buttonTarget. Both modes need the pad captured; they differ in what they do with it.
 		val player = controllerPlayer
 		if (player == null) {
@@ -123,8 +121,7 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 	 * processor.
 	 */
 	override fun onHidden() {
-		rebindProcessor?.let { metaInput.popExclusiveProcessor(it) }
-		rebindProcessor = null
+		metaInput.popExclusiveProcessor(rebindProcessor)
 		val player = controllerPlayer
 		if (player == null) {
 			MetaControllerListener.releaseCapture(buttonTarget)
