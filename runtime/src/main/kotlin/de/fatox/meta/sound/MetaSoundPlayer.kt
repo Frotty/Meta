@@ -129,6 +129,10 @@ class MetaSoundPlayer {
 			// stopSound/stopAllSounds may have run between playSound and this deferred start;
 			// never start playback on a handle that was already stopped (would leak an untracked loop).
 			if (soundHandle.isDone) return@postRunnable
+			if (soundsSilenced) {
+				soundHandle.setDone()
+				return@postRunnable
+			}
 			// If positional, compute initial volume/pan. Otherwise play at global volume.
 			if (listenerPos != null) {
 				val mappedVolume = soundHandle.calcVolume(listenerPos)
@@ -149,7 +153,12 @@ class MetaSoundPlayer {
 				// Non-positional playback must scale by the definition's own volume too, same as the positional
 				// path's calcVolume() does - otherwise a sound authored quiet (e.g. volume = 0.1) plays at full
 				// master*sound volume whenever it's triggered without a listener position.
-				val globalVolume = soundDefinition.volume * volume
+				val settings = MetaAudioVideoState.state.value
+				val globalVolume = soundDefinition.volume * settings.masterVolume * settings.soundVolume
+				if (globalVolume <= 0f) {
+					soundHandle.setDone()
+					return@postRunnable
+				}
 				val id = if (soundHandle.loops)
 					sound.loop(globalVolume, 1f, 0f)
 				else
@@ -225,14 +234,7 @@ class MetaSoundPlayer {
 	 */
 	fun stopSound(soundHandle: MetaSoundHandle?, fadeOut: Boolean = true) {
 		if (soundHandle != null && !soundHandle.isDone) {
-			if (fadeOut && soundHandle.updatesPosition) {
-				// Start fading out, not done yet.
-				soundHandle.beginFadeOut()
-			} else {
-				// Immediately stop
-				soundHandle.stopImmediately()
-				soundHandle.setDone()
-			}
+			if (fadeOut) soundHandle.beginFadeOut() else soundHandle.stopImmediately()
 		}
 	}
 

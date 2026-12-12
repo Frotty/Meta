@@ -103,6 +103,29 @@ internal class MetaSoundSourceTest {
 	}
 
 	@Test
+	fun `a positional loop can retry after the backend runs out of sources`() {
+		val posted = LinkedBlockingQueue<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.add(it) }
+		val cluster = MetaSoundCluster(MetaPositionalSoundDefinition("sound/spider_walk.wav"))
+		fun runStart() {
+			cluster.update(Vector2.Zero, 0f)
+			repeat(2) { assertNotNull(posted.poll(5, TimeUnit.SECONDS)).run() }
+		}
+		try {
+			audio.sound.loopId = -1L
+			runStart()
+			cluster.update(Vector2.Zero, 1f)
+			assertEquals(0f, audio.sound.lastPanVolume, "An unsuccessful start cannot take mixer updates")
+			audio.sound.loopId = 1L
+			runStart()
+			assertEquals(2, audio.sound.loopCalls)
+		} finally {
+			cluster.stop()
+		}
+		assertEquals(1, audio.sound.stopCalls)
+	}
+
+	@Test
 	fun `smooth falloff quickly quiets middle and far field`() {
 		assertEquals(1f, MetaSoundFalloff.gain(0f, MetaSoundAttenuation.SMOOTH, 0f), 0.0001f)
 		assertEquals(0.25f, MetaSoundFalloff.gain(0.5f, MetaSoundAttenuation.SMOOTH, 0f), 0.0001f)
@@ -145,6 +168,61 @@ internal class MetaSoundSourceTest {
 		player.stopAllSounds()
 		while (posted.isNotEmpty()) posted.removeFirst().run()
 		assertEquals(0, audio.sound.playCalls)
+	}
+
+	@Test
+	fun `stopping a deferred handle directly cancels playback and frees its instance slot`() {
+		val posted = ArrayDeque<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.addLast(it) }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition(maxInstances = 1).apply { isLooping = true }
+		val pending = assertNotNull(player.playSound(definition))
+
+		pending.stopImmediately()
+		posted.removeFirst().run()
+
+		assertEquals(0, audio.sound.loopCalls)
+		assertTrue(pending.isDone)
+		assertNotNull(player.playSound(definition))
+	}
+
+	@Test
+	fun `a global loop stopped through its handle needs no positional updates`() {
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition(maxInstances = 1).apply { isLooping = true }
+		val playing = assertNotNull(player.playSound(definition))
+		playing.beginFadeOut()
+		assertEquals(1, audio.sound.stopCalls)
+		assertTrue(playing.isDone)
+		assertNotNull(player.playSound(definition))
+		player.stopAllSounds()
+		assertEquals(2, audio.sound.stopCalls)
+	}
+
+	@Test
+	fun `silencing before deferred playback cancels both positional and global starts`() {
+		val posted = ArrayDeque<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.addLast(it) }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition().apply { minimumPauseMs = 0f }
+		val global = assertNotNull(player.playSound(definition))
+		val positional = assertNotNull(player.playSound(definition, Vector2.Zero))
+		player.soundsSilenced = true
+		while (posted.isNotEmpty()) posted.removeFirst().run()
+		assertEquals(0, audio.sound.playCalls)
+		assertTrue(global.isDone && positional.isDone)
+	}
+
+	@Test
+	fun `deferred global playback uses the current mixer volume`() {
+		val posted = ArrayDeque<Runnable>()
+		Gdx.app = applicationWithPosting(originalApplication) { posted.addLast(it) }
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition().apply { volume = 0.5f }
+		assertNotNull(player.playSound(definition))
+		MetaAudioVideoState.update(persist = false) { masterVolume = 0.25f }
+		posted.removeFirst().run()
+		assertEquals(0.125f, audio.sound.lastPlayVolume)
 	}
 
 	@Test
@@ -339,6 +417,7 @@ private class RecordingAudio : Audio {
 
 private class RecordingSound : Sound {
 	var loopCalls = 0
+	var loopId = 1L
 	var playCalls = 0
 	var stopCalls = 0
 	var lastPlayVolume = 0f
@@ -363,7 +442,7 @@ private class RecordingSound : Sound {
 
 	override fun loop(volume: Float, pitch: Float, pan: Float): Long {
 		loopCalls++
-		return 1L
+		return loopId
 	}
 
 	override fun stop() = Unit

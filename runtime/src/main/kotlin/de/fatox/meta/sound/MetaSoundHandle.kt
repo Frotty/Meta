@@ -52,13 +52,11 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 		private set
 
 	/**
-	 * Begin fade-out sequence; the handle will remain "active" until fade-out finishes.
+	 * Begin a positional fade-out. Global sounds receive no positional updates, so stop those immediately.
 	 */
 	fun beginFadeOut() {
-		if (handleId == -1L) {
-			// Playback has not started yet (deferred start pending) or already stopped:
-			// there is nothing to fade; flag done so a pending deferred start never plays.
-			setDone()
+		if (!updatesPosition || handleId == -1L) {
+			stopImmediately()
 			return
 		}
 		if (!isFadingOut) {
@@ -71,6 +69,8 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	 * Typically called once the fade-out has completed or if we want an instant stop.
 	 */
 	fun stopImmediately() {
+		// Also cancel a pending postRunnable and release this handle's instance slot.
+		setDone()
 		if (handleId != -1L) {
 			playbackSound?.stop(handleId)
 			handleId = -1
@@ -143,7 +143,6 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			if (currentVolume <= 0.001f) {
 				// Fade-out finished; handleId is now invalid, so don't fall through to setPan below.
 				stopImmediately()
-				setDone()
 				return
 			}
 		}
