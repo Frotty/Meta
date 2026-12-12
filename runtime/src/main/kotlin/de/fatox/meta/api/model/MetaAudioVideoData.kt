@@ -10,6 +10,7 @@ import de.fatox.meta.assets.MetaData
 import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.reactive.Signal
+import de.fatox.meta.reactive.batch
 import de.fatox.meta.reactive.signal
 import org.slf4j.Logger
 
@@ -61,8 +62,11 @@ object MetaAudioVideoState {
 	fun replace(value: MetaAudioVideoData, applyDisplay: Boolean = false, persist: Boolean = true) {
 		val next = value.copy()
 		if (applyDisplay) next.apply()
-		state.value = next.copy()
-		if (persist) inject<MetaData>().save(audioVideoDataKey, next)
+		// Finish this save before subscribers can make and persist a newer change.
+		batch {
+			state.value = next.copy()
+			if (persist) inject<MetaData>().save(audioVideoDataKey, next)
+		}
 	}
 
 	fun update(applyDisplay: Boolean = false, persist: Boolean = true, change: MetaAudioVideoData.() -> Unit) {

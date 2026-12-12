@@ -675,6 +675,8 @@ private class ComputedNode<T>(
 		} catch (failure: Throwable) {
 			state = NodeState.DIRTY
 			evaluationFailed = true
+			// An observer may have rendered a fallback. Recovery must publish even the same value again.
+			cached = UNSET
 			throw failure
 		} finally {
 			updating = false
