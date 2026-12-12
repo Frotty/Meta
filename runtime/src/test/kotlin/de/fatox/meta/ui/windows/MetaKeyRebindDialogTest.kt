@@ -4,6 +4,7 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import de.fatox.meta.api.MetaInputProcessor
+import de.fatox.meta.api.addScreenKeyListener
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.input.MetaControllerListener
 import de.fatox.meta.input.MetaPlayer
@@ -75,6 +76,18 @@ class MetaKeyRebindDialogTest {
 	}
 
 	@Test
+	fun `the rebind key release is consumed even after the grab is released`() {
+		var actions = 0
+		input.addScreenKeyListener(Input.Keys.F) { actions++ }
+		input.keyDown(Input.Keys.F)
+		input.keyUp(Input.Keys.F)
+		assertEquals(0, actions)
+		input.keyDown(Input.Keys.F)
+		input.keyUp(Input.Keys.F)
+		assertEquals(1, actions)
+	}
+
+	@Test
 	fun `the cancel key does not become a binding`() {
 		// It cannot: the pointer is dead under an exclusive grab, so this is the only way out of the dialog.
 		input.keyDown(Input.Keys.ESCAPE)
@@ -87,6 +100,19 @@ class MetaKeyRebindDialogTest {
 	fun `the grab is taken while the dialog is up`() {
 		assertTrue(input.exclusiveProcessor != null, "the dialog did not take the exclusive grab")
 		assertTrue(MetaControllerListener.capturing, "the dialog did not suppress controller translation")
+	}
+
+	@Test
+	fun `showing an attached rebind dialog again recovers the grab after the modal reset`() {
+		// MetaUiManager.showDialog clears old grabs even when WindowConfig reuses a singleton dialog.
+		input.clearExclusiveProcessors()
+		dialog.show()
+		dialog.show()
+		input.keyDown(Input.Keys.F)
+
+		assertIs<MetaRebindCapture.Key>(dialog.captured.value)
+		assertNull(input.exclusiveProcessor)
+		assertFalse(MetaControllerListener.capturing)
 	}
 
 	@Test

@@ -6,6 +6,7 @@ import com.badlogic.gdx.InputProcessor
 import com.badlogic.gdx.controllers.Controllers
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.IntMap
+import com.badlogic.gdx.utils.IntSet
 import com.badlogic.gdx.utils.SnapshotArray
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.extensions.forEachEntryReentrant
@@ -22,6 +23,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 	// Exclusive input owners as a LIFO stack; the top receives all input. See MetaInputProcessor docs.
 	private val exclusiveProcessors = Array<InputProcessor>()
+	private val capturedKeyboardKeys = IntSet()
 	override var exclusiveProcessor: InputProcessor?
 		get() = if (exclusiveProcessors.isEmpty) null else exclusiveProcessors.peek()
 		set(value) {
@@ -128,14 +130,15 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 	override fun keyDown(keycode: Int): Boolean {
 		devices.keyboardUsed()
-		return dispatchKeyDown(keycode, null)
+		capturedKeyboardKeys.remove(keycode)
+		return dispatchKeyDown(keycode, null, physicalKeyboard = true)
 	}
 
 	override fun keyDownSynthetic(keycode: Int): Boolean = dispatchKeyDown(keycode, null)
 
 	override fun keyDownFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyDown(keycode, player)
 
-	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?): Boolean {
+	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
 		when (keycode) {
 			Input.Keys.CONTROL_LEFT -> isLeftCtrlDown = true
 			Input.Keys.CONTROL_RIGHT -> isRightCtrlDown = true
@@ -145,7 +148,11 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 		val exclusiveProcessor = exclusiveProcessor
 		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
-			exclusiveProcessor.keyDown(keycode)
+			// A rebind dialog closes inside keyDown. Its release must not confirm or dismiss the screen beneath it.
+			val consumed = exclusiveProcessor.keyDown(keycode)
+			if (consumed && physicalKeyboard && this.exclusiveProcessor !== exclusiveProcessor) {
+				capturedKeyboardKeys.add(keycode)
+			}
 			return false
 		}
 		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
@@ -158,11 +165,13 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		return false
 	}
 
-	override fun keyUp(keycode: Int): Boolean = dispatchKeyUp(keycode, null)
+	override fun keyUp(keycode: Int): Boolean = dispatchKeyUp(keycode, null, physicalKeyboard = true)
+
+	override fun keyUpSynthetic(keycode: Int): Boolean = dispatchKeyUp(keycode, null)
 
 	override fun keyUpFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyUp(keycode, player)
 
-	private fun dispatchKeyUp(keycode: Int, controllerPlayer: MetaPlayer?): Boolean {
+	private fun dispatchKeyUp(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
 		when (keycode) {
 			Input.Keys.CONTROL_LEFT -> isLeftCtrlDown = false
 			Input.Keys.CONTROL_RIGHT -> isRightCtrlDown = false
@@ -170,6 +179,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 			Input.Keys.SHIFT_RIGHT -> isRightShiftDown = false
 		}
 
+		if (physicalKeyboard && capturedKeyboardKeys.remove(keycode)) return true
 		val exclusiveProcessor = exclusiveProcessor
 		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
 			cancelKeyRepeats(keycode)

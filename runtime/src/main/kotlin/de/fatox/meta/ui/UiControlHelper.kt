@@ -509,7 +509,7 @@ class UiControlHelper @JvmOverloads constructor(
 		if (keycode == canonicalKey) return
 		synthesizingCanonicalAction = true
 		try {
-			metaInput.keyUp(canonicalKey)
+			metaInput.keyUpSynthetic(canonicalKey)
 		} finally {
 			synthesizingCanonicalAction = false
 		}

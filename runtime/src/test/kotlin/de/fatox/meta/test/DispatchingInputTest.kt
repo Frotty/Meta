@@ -47,6 +47,7 @@ class DispatchingInputTest {
 		override fun keyUp(keycode: Int): Boolean = record("keyUp")
 		override fun touchDown(x: Int, y: Int, pointer: Int, button: Int): Boolean = record("touchDown")
 		override fun touchUp(x: Int, y: Int, pointer: Int, button: Int): Boolean = record("touchUp")
+		override fun touchCancelled(x: Int, y: Int, pointer: Int, button: Int): Boolean = record("touchCancelled")
 		override fun touchDragged(x: Int, y: Int, pointer: Int): Boolean = record("touchDragged")
 		override fun mouseMoved(x: Int, y: Int): Boolean = record("mouseMoved")
 		override fun scrolled(amountX: Float, amountY: Float): Boolean = record("scrolled")
@@ -83,14 +84,17 @@ class DispatchingInputTest {
 	}
 
 	@Test
-	fun `a cancelled touch is delivered as a release`() {
-		// Otherwise an interrupted gesture never lets go of drag state.
-		val recorder = Recorder()
+	fun `a cancelled touch reaches the current owner without completing a click`() {
+		val recorder = Recorder(consume = true)
 		input.addGlobalInputProcessor(recorder)
+		assertTrue(input.touchCancelled(1, 1, 0, 0))
 
-		input.touchCancelled(1, 1, 0, 0)
+		val grab = Recorder(consume = true)
+		input.pushExclusiveProcessor(grab)
+		assertTrue(input.touchCancelled(1, 1, 0, 0))
 
-		assertEquals(listOf("touchUp"), recorder.events, "a cancelled touch did not arrive as a release")
+		assertEquals(listOf("touchCancelled"), recorder.events)
+		assertEquals(listOf("touchCancelled"), grab.events)
 	}
 
 	// ── Short-circuiting, where and only where MetaInput does it ──────────────

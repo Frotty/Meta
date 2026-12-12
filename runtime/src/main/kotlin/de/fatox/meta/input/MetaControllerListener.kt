@@ -179,11 +179,22 @@ object MetaControllerListener : ControllerListener {
 		if (captureFor(controller) != null) return false
 		val player = playerOf(controller)
 		val bindings = bindingsFor(player)
-		if (!bindings.axisNavigationEnabled) return false
+		if (!bindings.axisNavigationEnabled) return releaseAxisKeys(controller)
 		val verticalChanged = checkVertical(controller, bindings)
 		if (captureFor(controller) != null || playerOf(controller) != player) return verticalChanged
+		if (!bindings.axisNavigationEnabled) return releaseAxisKeys(controller) || verticalChanged
 		val horizontalChanged = checkHorizontal(controller, bindings)
 		return verticalChanged || horizontalChanged
+	}
+
+	/** A disabled stick still owes releases for directions held when its bindings changed. */
+	private fun releaseAxisKeys(controller: Controller): Boolean {
+		val state = axisStates.remove(controller) ?: return false
+		if (state.verticalKey == NO_KEY && state.horizontalKey == NO_KEY) return false
+		val releasedKeys = IntSet()
+		state.collectHeldKeys(releasedKeys)
+		emitReleasedKeys(releasedKeys)
+		return true
 	}
 
 	private fun checkVertical(controller: Controller, bindings: MetaUiInputBindings): Boolean {

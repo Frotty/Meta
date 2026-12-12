@@ -24,6 +24,8 @@ import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.RecordingUiManager
 import de.fatox.meta.ui.MetaFocus
 import de.fatox.meta.ui.UiControlHelper
+import de.fatox.meta.ui.windows.MetaDialog
+import de.fatox.meta.ui.windows.MetaKeyRebindDialog
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -55,6 +57,69 @@ class MetaTransientControllerNavigationTest {
 		Controllers.removeListener(MetaControllerListener)
 		MetaControllerListener.metaInput = null
 		MetaHeadlessUi.dispose()
+	}
+
+	@Test
+	fun `dialog editing focus skips invisible and disabled fields on show and refocus`() {
+		val hidden = MetaTable().apply {
+			add(MetaTextField())
+			isVisible = false
+		}
+		val disabled = MetaTextField().apply { isDisabled = true }
+		val editable = MetaTextField()
+		val dialog = object : MetaDialog("Settings", false) {}
+		dialog.contentTable.add(hidden).row()
+		dialog.contentTable.add(disabled).row()
+		dialog.contentTable.add(editable).row()
+		stage.addActor(dialog)
+		dialog.show()
+		assertSame(editable, stage.keyboardFocus)
+		assertSame(editable, focus.selectedActor)
+
+		editable.isDisabled = true
+		dialog.focusDialog()
+		assertSame(dialog, stage.keyboardFocus)
+	}
+
+	@Test
+	fun `releasing a captured or cancelled rebind key does not activate the screen underneath`() {
+		val actions = mutableListOf<Int>()
+		controller.addScreenKeyListener(Keys.ENTER) { actions.add(Keys.ENTER) }
+		controller.addScreenKeyListener(Keys.ESCAPE) { actions.add(Keys.ESCAPE) }
+		for (key in intArrayOf(Keys.ENTER, Keys.ESCAPE)) {
+			val dialog = MetaKeyRebindDialog()
+			stage.addActor(dialog)
+			dialog.show()
+			controller.keyDown(key)
+			assertNull(dialog.stage)
+			assertNull(controller.exclusiveProcessor)
+			controller.keyUp(key)
+		}
+		assertTrue(actions.isEmpty(), "capture leaked these keys to the screen: $actions")
+
+		controller.keyDown(Keys.ENTER)
+		controller.keyUp(Keys.ENTER)
+		controller.keyDown(Keys.ESCAPE)
+		controller.keyUp(Keys.ESCAPE)
+		assertEquals(listOf(Keys.ENTER, Keys.ESCAPE), actions)
+	}
+
+	@Test
+	fun `a held rebind key keeps its pending release separate from a pad and a keyboard alias`() {
+		inject<MetaUiInputBindings>().setKeyboardKeys(MetaUiAction.CONFIRM, Keys.SPACE)
+		var actions = 0
+		controller.addScreenKeyListener(Keys.ENTER) { actions++ }
+		val dialog = MetaKeyRebindDialog()
+		stage.addActor(dialog)
+		dialog.show()
+		controller.keyDown(Keys.ENTER)
+		press(Keys.ENTER)
+		assertEquals(1, actions)
+		controller.keyDown(Keys.SPACE)
+		controller.keyUp(Keys.SPACE)
+		assertEquals(2, actions)
+		controller.keyUp(Keys.ENTER)
+		assertEquals(2, actions)
 	}
 
 	@Test

@@ -36,7 +36,7 @@ import de.fatox.meta.input.ScrollListener
  * - An exclusive grab receives the event and nothing else does, for **every** event type, pointer motion and scroll
  *   included. A harness that let those through to the background would make a modal test pass against a build where
  *   the modal did not own input.
- * - `touchCancelled` is a `touchUp`, so an interrupted gesture releases drag state rather than vanishing.
+ * - `touchCancelled` reaches the current owner as a cancellation, so Scene2D can abort the gesture.
  * - Pointer and scroll events **stop at the first processor that consumes them**; key events do not, and run every
  *   processor unconditionally. Getting that backwards either hides a consumed event or invents a second delivery.
  * - Scroll listeners are notified before processors, so a `ScrollListener` registration is not silently inert.
@@ -107,6 +107,7 @@ class DispatchingInput : MetaInputProcessor {
 	}
 
 	private val heldKeys = HashSet<Int>()
+	private val capturedKeyboardKeys = HashSet<Int>()
 
 	/** Whether [keycode] is currently down. What [MetaHeadlessUi] points `Gdx.input.isKeyPressed` at. */
 	fun isKeyHeld(keycode: Int): Boolean = heldKeys.contains(keycode)
@@ -174,14 +175,20 @@ class DispatchingInput : MetaInputProcessor {
 
 	// ── Dispatch ──────────────────────────────────────────────────────────────
 
-	override fun keyDown(keycode: Int): Boolean = dispatchKeyDown(keycode, null)
+	override fun keyDown(keycode: Int): Boolean {
+		capturedKeyboardKeys.remove(keycode)
+		return dispatchKeyDown(keycode, null, physicalKeyboard = true)
+	}
+
+	override fun keyDownSynthetic(keycode: Int): Boolean = dispatchKeyDown(keycode, null)
 
 	override fun keyDownFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyDown(keycode, player)
 
-	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?): Boolean {
+	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
 		heldKeys.add(keycode)
 		grab()?.takeIf { it.acceptsControllerDispatch(controllerPlayer) }?.let {
-			it.keyDown(keycode)
+			val consumed = it.keyDown(keycode)
+			if (consumed && physicalKeyboard && grab() !== it) capturedKeyboardKeys.add(keycode)
 			return false
 		}
 		notifyKeyListeners(keycode) { listener -> listener.onDown() }
@@ -190,12 +197,15 @@ class DispatchingInput : MetaInputProcessor {
 		return false
 	}
 
-	override fun keyUp(keycode: Int): Boolean = dispatchKeyUp(keycode, null)
+	override fun keyUp(keycode: Int): Boolean = dispatchKeyUp(keycode, null, physicalKeyboard = true)
+
+	override fun keyUpSynthetic(keycode: Int): Boolean = dispatchKeyUp(keycode, null)
 
 	override fun keyUpFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyUp(keycode, player)
 
-	private fun dispatchKeyUp(keycode: Int, controllerPlayer: MetaPlayer?): Boolean {
-		heldKeys.remove(keycode)
+	private fun dispatchKeyUp(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
+		if (physicalKeyboard || !capturedKeyboardKeys.contains(keycode)) heldKeys.remove(keycode)
+		if (physicalKeyboard && capturedKeyboardKeys.remove(keycode)) return true
 		grab()?.takeIf { it.acceptsControllerDispatch(controllerPlayer) }?.let {
 			it.keyUp(keycode)
 			return false
@@ -231,9 +241,10 @@ class DispatchingInput : MetaInputProcessor {
 		return untilConsumed { it.touchUp(screenX, screenY, pointer, button) }
 	}
 
-	/** A cancelled gesture is a release, exactly as in `MetaInput`, or drag state is never let go of. */
-	override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean =
-		touchUp(screenX, screenY, pointer, button)
+	override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+		grab()?.let { return it.touchCancelled(screenX, screenY, pointer, button) }
+		return untilConsumed { it.touchCancelled(screenX, screenY, pointer, button) }
+	}
 
 	override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
 		grab()?.let {
