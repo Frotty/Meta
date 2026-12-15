@@ -81,8 +81,7 @@ import de.fatox.meta.ui.MetaToastManager
  * from a previous test brings that test's cached faces at that test's scale with it), but it means a suite cannot
  * interleave this with a bootstrap of its own that registers singletons **once**. A game whose setup is guarded
  * (`if (installed) return`) will not re-register after a teardown has emptied the graph, and the next test fails with
- * `Unknown class`. The same applies to `MetaModule`, whose registrations run from an object initialiser and therefore
- * exactly once per classloader.
+ * `Unknown class`. This harness does not run the application bootstrap in `Meta.create()`.
  *
  * So: let the harness own the graph for the tests that use it, and register anything extra inside the same test after
  * [install]. Restoring a caller's previous graph would be better, and needs a snapshot API that `MetaInject` does not
@@ -181,8 +180,7 @@ object MetaHeadlessUi {
 			// without something answering for the interface. See LayoutOnlyInput.
 			MetaInject.global(clear = true) {
 				// Platform handlers. Engine code resolves these from the graph rather than from `Meta.instance`,
-				// so a harness must supply them - `MetaModule`'s own defaults run from an object initialiser and
-				// therefore exactly once per classloader, which a cleared graph does not bring back. Registering
+				// so a harness that skips Meta.create() must supply them. Registering
 				// the No* implementations here is what lets a consuming game test a screen that plays a sound or
 				// reads display settings without standing up a whole Meta application.
 				singleton<WindowHandler> { NoWindowHandler }
