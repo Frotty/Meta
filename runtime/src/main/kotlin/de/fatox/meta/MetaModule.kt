@@ -41,10 +41,8 @@ import de.fatox.meta.ui.UiControlHelper
 import org.intellij.lang.annotations.Language
 
 object MetaModule {
-	/** Forces this module's registration block to run before services are resolved. */
-	internal fun initialize() = Unit
-
-	init {
+	/** Android can recreate the application with a fresh graph in the same process. */
+	internal fun initialize() {
 		MetaInject.global {
 			// "default" is putIfAbsent, so these stand in only when nothing supplied a real one. Meta.create()
 			// registers the application's handlers before this runs, so a real game never sees these; they exist so
