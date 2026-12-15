@@ -14,6 +14,7 @@ consumer; game-specific behavior stays outside this repository.
 | --- | --- |
 | `runtime` | Platform-neutral engine services, state, assets, input, audio, and UI. |
 | `runtime-desktop` | LWJGL3 implementations for desktop games. |
+| [`runtime-android`](runtime-android/) | Opt-in source build for Android consumers targeting Java 17. |
 | `editor` | Optional scene and shader editor built on the runtime. |
 | `editor-desktop` | Optional desktop editor launcher and UI playground. |
 

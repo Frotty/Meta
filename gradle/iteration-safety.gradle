@@ -6,8 +6,8 @@
  */
 
 def productionKotlinSources = files(subprojects.collect { project ->
-	project.fileTree('src/main') {
-		include '**/*.kt'
+	project.fileTree('src') {
+		include 'main/**/*.kt', 'jvm/**/*.kt', 'android/**/*.kt'
 	}
 })
 

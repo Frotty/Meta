@@ -23,6 +23,17 @@ import java.util.concurrent.atomic.AtomicReference
  * pinning precisely because none of them fails loudly on its own.
  */
 class MetaJobsTest {
+	@Test
+	fun `recreated application receives fresh workers and drops the previous queue`() {
+		val result = AtomicInteger()
+		MetaJobs.postToMainThread { result.addAndGet(100) }
+		MetaJobs.shutdown()
+		MetaJobs.beginSession()
+		MetaJobs.io(work = { 1 }) { result.addAndGet(it) }
+		MetaJobs.compute(work = { 2 }) { result.addAndGet(it) }
+		assertTrue(pumpUntil { result.get() == 3 })
+	}
+
 	@BeforeEach
 	fun setUp() {
 		MetaThreads.claimMainThread()

@@ -5,8 +5,6 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.Screen
 import com.badlogic.gdx.files.FileHandle
-import com.badlogic.gdx.graphics.glutils.ShaderProgram.prependFragmentCode
-import com.badlogic.gdx.graphics.glutils.ShaderProgram.prependVertexCode
 import com.badlogic.gdx.utils.TimeUtils
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.GraphicsHandler
@@ -33,6 +31,10 @@ import de.fatox.meta.input.KeyListener
 import java.io.IOException
 import java.nio.file.Files
 import kotlin.reflect.KClass
+
+@PublishedApi
+internal fun canonicalAppStorageName(appName: String): String =
+	appName.replace(Regex("[^A-Za-z0-9._-]"), "_").lowercase(java.util.Locale.ROOT)
 
 class ScreenConfig {
 	internal val nameToClass: MutableMap<String, KClass<out Screen>> = mutableMapOf()
@@ -99,16 +101,7 @@ abstract class Meta(
 	private val lastScreenName: String get() = screenConfig.classToName[lastScreen::class]!!
 
 	init {
-		Thread.setDefaultUncaughtExceptionHandler(ExceptionHandler)
-		// GLSL 120, not 130: macOS only supports GLSL 120 (OpenGL 2.1) or 150+ (3.2 core), never 130/140, so a
-		// "#version 130" prepend makes EVERY shader fail to compile on macOS. These shaders are legacy style
-		// (attribute/varying/gl_FragColor/texture2D), valid in 120. NOTE: MetaDesktopLauncher actually requests
-		// GLEmulation.GL30 with context version 3.2 (not GL20/2.1 as previously stated here) - on Windows/Linux
-		// LWJGL3 does not force a core profile for that request, so legacy GLSL 120 keeps working there, but on
-		// macOS GLFW always forces a strict 3.2 CORE profile, which this legacy syntax is NOT valid under. Mac
-		// support requires either requesting a real 2.1 context or porting these shaders to core-profile GLSL 150.
-		prependVertexCode = "#version 120\n"
-		prependFragmentCode = "#version 120\n"
+		RuntimePlatform.initialize()
 	}
 
 	abstract fun config()
@@ -126,6 +119,7 @@ abstract class Meta(
 		// Claimed before anything else runs, so every later guard has an owner to compare against. This is the
 		// render thread: libGDX calls create() on it and calls render() on it forever after.
 		MetaThreads.claimMainThread()
+		MetaJobs.beginSession()
 		// Before anything else resolves a service. The platform handlers are constructor arguments, but engine code
 		// reaches them through the injection graph rather than through `instance`: a static singleton is not
 		// resolvable in a unit test, and reaching for one was why MetaAudioVideoData, MultisampleFBO and the sound
