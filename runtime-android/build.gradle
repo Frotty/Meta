@@ -1,0 +1,28 @@
+// Included by an Android consumer. Keep AGP and the SDK out of the desktop build.
+plugins {
+	id 'org.jetbrains.kotlin.jvm'
+	id 'java-library'
+}
+
+def pins = new Properties()
+file('../gradle.properties').withInputStream { pins.load(it) }
+java {
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
+}
+kotlin {
+	sourceSets.main.kotlin.srcDirs('../runtime/src/main/kotlin', '../runtime/src/android/kotlin')
+	compilerOptions {
+		jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+		freeCompilerArgs.add('-Xjdk-release=17')
+	}
+}
+sourceSets.main.resources.srcDir('../runtime/src/main/resources')
+dependencies {
+	api "com.badlogicgames.gdx:gdx:$pins.gdxVersion"
+	api "com.badlogicgames.gdx-controllers:gdx-controllers-core:$pins.gdxControllersVersion"
+	implementation "com.badlogicgames.gdx:gdx-freetype:$pins.gdxVersion"
+	implementation "org.apache.commons:commons-compress:$pins.commonsCompressVersion"
+	implementation "org.tukaani:xz:$pins.xzVersion"
+	api "org.slf4j:slf4j-api:$pins.slf4jVersion"
+}

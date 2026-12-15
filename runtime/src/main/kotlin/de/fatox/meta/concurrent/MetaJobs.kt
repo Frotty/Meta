@@ -1,5 +1,6 @@
 package de.fatox.meta.concurrent
 
+import de.fatox.meta.RuntimePlatform
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.error
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -27,8 +28,7 @@ private val log = MetaLoggerFactory.logger {}
  *
  * ### Two lanes, because the workloads are not alike
  *
- * [io] runs on **virtual threads**. File scans, archive reads, font parsing, save writes and network calls spend
- * their time asleep, and a virtual thread parked on a blocking read costs almost nothing. Thousands are fine.
+ * [io] delegates blocking work to virtual threads on desktop and a fixed pool on Android.
  *
  * [compute] runs on a **bounded pool of platform threads**, sized [computeParallelism]. Virtual threads buy nothing
  * for CPU-bound work - the carrier is busy either way - so pixmap decodes, mip generation and mesh building want
@@ -53,26 +53,21 @@ object MetaJobs {
 
 	private val computeThreadCount = AtomicInteger()
 
-	/** Blocking work. Virtual threads: unbounded is correct when the thread is asleep rather than busy. */
-	private val ioExecutor: ExecutorService by lazy {
-		Executors.newThreadPerTaskExecutor(
-			Thread.ofVirtual().name("meta-io-", 0).factory(),
-		)
+	// Android may start a second application in the same process. Workers keep their
+	// own completion queue so a late callback cannot land on the next GL thread.
+	private class Session {
+		@Volatile var stopped = false
+		val io by lazy { RuntimePlatform.ioExecutor() }
+		val compute by lazy { Executors.newFixedThreadPool(computeParallelism, ComputeThreadFactory) }
+		val queue = ConcurrentLinkedQueue<Runnable>()
 	}
 
-	/** CPU work. Bounded, daemon, low-ish priority so a background decode yields to the frame. */
-	private val computeExecutor: ExecutorService by lazy {
-		Executors.newFixedThreadPool(computeParallelism, ComputeThreadFactory)
-	}
+	@Volatile private var session = Session()
+	private val completions get() = session.queue
 
-	/**
-	 * Finished work waiting to be applied on the main thread.
-	 *
-	 * A queue rather than `Gdx.app.postRunnable` per result: posting hands control of *when* to libGDX, which
-	 * drains its whole queue in one go at a point the frame does not choose. Draining here lets a frame take what
-	 * fits and leave the rest, which is the difference between smoothing a spike and moving it.
-	 */
-	private val completions = ConcurrentLinkedQueue<Runnable>()
+	internal fun beginSession() {
+		if (session.stopped) session = Session()
+	}
 
 	private val submitted = AtomicLong()
 	private val completed = AtomicLong()
@@ -87,13 +82,13 @@ object MetaJobs {
 	val pendingCompletions: Int get() = completions.size
 
 	/**
-	 * Runs [work] on a virtual thread, then [onDone] on the main thread.
+	 * Runs [work] on the I/O executor, then [onDone] on the main thread.
 	 *
 	 * For work that blocks: reading a file, walking a directory, parsing a face, an HTTP call. [work] must not
 	 * touch scene2d, signals or the injection graph; [onDone] may do all three.
 	 */
 	fun <T> io(scope: MetaJobScope? = null, work: () -> T, onDone: (T) -> Unit): MetaJob =
-		submit(ioExecutor, scope, work, onDone)
+		session.let { submit(it.io, it.queue, scope, work, onDone) }
 
 	/**
 	 * Runs [work] on the bounded CPU pool, then [onDone] on the main thread.
@@ -102,10 +97,11 @@ object MetaJobs {
 	 * [work] sees only what it was given.
 	 */
 	fun <T> compute(scope: MetaJobScope? = null, work: () -> T, onDone: (T) -> Unit): MetaJob =
-		submit(computeExecutor, scope, work, onDone)
+		session.let { submit(it.compute, it.queue, scope, work, onDone) }
 
 	private fun <T> submit(
 		executor: ExecutorService,
+		queue: ConcurrentLinkedQueue<Runnable>,
 		scope: MetaJobScope?,
 		work: () -> T,
 		onDone: (T) -> Unit,
@@ -120,7 +116,7 @@ object MetaJobs {
 				// Checked again after the work rather than only before it: a screen can be torn down while its
 				// job runs, and applying the result then would touch actors that are already disposed.
 				if (job.isCancelled) return@submit
-				completions.add {
+				queue.add {
 					// Claim the completion before running it. Checking isCancelled and then calling back is
 					// check-then-act: a cancel landing between the two applies the result to its owner and still
 					// leaves the handle reporting cancelled. Winning this transition is what makes the two
@@ -158,7 +154,7 @@ object MetaJobs {
 				}
 				failed.incrementAndGet()
 				// Reported on the main thread, not swallowed on a worker where nothing would ever see it.
-				completions.add(FailureReport(failure))
+				queue.add(FailureReport(failure))
 			}
 		}
 		job.attach(future)
@@ -228,9 +224,10 @@ object MetaJobs {
 	 * every lane thread is a daemon so none of them keeps the JVM alive either way.
 	 */
 	fun shutdown() {
-		runCatching { ioExecutor.shutdownNow() }
-		runCatching { computeExecutor.shutdownNow() }
+		runCatching { session.io.shutdownNow() }
+		runCatching { session.compute.shutdownNow() }
 		completions.clear()
+		session.stopped = true
 	}
 
 	/** Marks a queued entry as a failure report, so the drain never reports the reporter's own exception. */

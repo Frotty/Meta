@@ -20,7 +20,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.prefs.Preferences
 import javax.swing.BorderFactory
@@ -40,9 +39,9 @@ import kotlin.system.exitProcess
 
 private val log = MetaLoggerFactory.logger {}
 
-@PublishedApi
-internal fun canonicalAppStorageName(appName: String): String =
-	appName.replace(Regex("[^A-Za-z0-9._-]"), "_").lowercase(Locale.ROOT)
+// Existing consumers inline ScreenConfig.register and still call ExceptionHandlerKt.
+@JvmName("canonicalAppStorageName")
+internal fun legacyStorageName(name: String): String = canonicalAppStorageName(name)
 
 private const val ERROR_HEADER = "Please report this crash with the following info:\n"
 private const val AUTO_SEND_PREF = "autoSendCrashReports"

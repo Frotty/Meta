@@ -4,6 +4,8 @@
 // was reachable downstream and the headless boot it needs was not.
 apply plugin: 'java-test-fixtures'
 
+kotlin.sourceSets.main.kotlin.srcDir('src/jvm/kotlin')
+
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 eclipse.project.name = appName + '-runtime'
 
