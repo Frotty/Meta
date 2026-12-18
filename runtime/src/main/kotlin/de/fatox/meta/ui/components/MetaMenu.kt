@@ -103,7 +103,7 @@ class MetaMenu @JvmOverloads constructor(
 	private var releaseNavigation: (() -> Unit)? = null
 	private val anchorPosition = Vector2()
 	private val buttonPosition = Vector2()
-	private var anchoredToButton = false
+	private var anchorButton: Actor? = null
 	private var stageWidth = 0f
 	private var stageHeight = 0f
 	private var overflow: Overflow? = null
@@ -114,7 +114,7 @@ class MetaMenu @JvmOverloads constructor(
 
 	private val outsideListener = object : InputListener() {
 		override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-			if (!event.target.isDescendantOf(this@MetaMenu) && !event.target.isDescendantOf(openButton)) {
+			if (!event.target.isDescendantOf(this@MetaMenu) && !event.target.isDescendantOf(anchorButton ?: openButton)) {
 				menuBar?.closeMenu() ?: hidePopup()
 			}
 			return false
@@ -133,6 +133,11 @@ class MetaMenu @JvmOverloads constructor(
 		addRow(item)
 	}
 
+	/** A labeled toggle stays open so several options can be changed together. */
+	fun addItem(toggle: MetaCheckBox) {
+		addRow(toggle)
+	}
+
 	fun addSeparator() {
 		addRow(MetaSeparator())
 	}
@@ -143,7 +148,9 @@ class MetaMenu @JvmOverloads constructor(
 	}
 
 	private fun Table.addMenuRow(actor: Actor) {
-		if (actor is MetaSeparator) {
+		if (actor is MetaCheckBox) {
+			add(actor).minWidth(0f).growX().pad(MetaSpacing.XS, MetaSpacing.SM, MetaSpacing.XS, MetaSpacing.SM).row()
+		} else if (actor is MetaSeparator) {
 			add(actor).height(1f).fillX()
 				.padLeft(SEPARATOR_INSET).padRight(SEPARATOR_INSET)
 				.padTop(MetaSpacing.XXS).padBottom(MetaSpacing.XXS).row()
@@ -161,19 +168,19 @@ class MetaMenu @JvmOverloads constructor(
 		if (bar == null) hidePopup()
 	}
 
-	internal fun showBelowButton() {
-		val stage = openButton.stage ?: return
-		openButton.localToStageCoordinates(anchorPosition.set(0f, 0f))
-		showPopup(stage, anchorPosition.x, anchorPosition.y, fromHeader = true)
+	internal fun showBelowButton(button: Actor = openButton) {
+		val stage = button.stage ?: return
+		button.localToStageCoordinates(anchorPosition.set(0f, 0f))
+		showPopup(stage, anchorPosition.x, anchorPosition.y, button)
 	}
 
-	private fun showPopup(stage: Stage, anchorX: Float, anchorY: Float, fromHeader: Boolean = false) {
+	private fun showPopup(stage: Stage, anchorX: Float, anchorY: Float, button: Actor? = null) {
 		// Repositioning this menu must not clear the bar's active-menu ownership. Losing that ownership here meant
 		// every subsequent header click opened another popup without closing the previous one.
 		clearPopupPresentation()
 		super.remove()
 		anchorPosition.set(anchorX, anchorY)
-		anchoredToButton = fromHeader
+		anchorButton = button
 		shownStage = stage
 		stage.addActor(this)
 		repackPopup()
@@ -187,10 +194,11 @@ class MetaMenu @JvmOverloads constructor(
 	override fun act(delta: Float) {
 		super.act(delta)
 		val stage = shownStage ?: return
-		if (anchoredToButton) openButton.localToStageCoordinates(buttonPosition.setZero())
+		val button = anchorButton
+		button?.localToStageCoordinates(buttonPosition.setZero())
 		if (stage.width != stageWidth || stage.height != stageHeight ||
-			anchoredToButton && buttonPosition != anchorPosition) {
-			if (anchoredToButton) anchorPosition.set(buttonPosition)
+			button != null && buttonPosition != anchorPosition) {
+			if (button != null) anchorPosition.set(buttonPosition)
 			repackPopup()
 		}
 	}
@@ -202,7 +210,7 @@ class MetaMenu @JvmOverloads constructor(
 		stageHeight = stage.height
 		val naturalHeight = overflow?.let { it.rows.prefHeight + padTop + padBottom } ?: prefHeight
 		val below = anchorPosition.y.coerceIn(0f, stageHeight)
-		val above = (stageHeight - below - if (anchoredToButton) openButton.height else 0f).coerceAtLeast(0f)
+		val above = (stageHeight - below - (anchorButton?.height ?: 0f)).coerceAtLeast(0f)
 		val openDown = naturalHeight <= below || below >= above
 		val available = if (openDown) below else above
 		if (naturalHeight > available && overflow == null) {
@@ -280,6 +288,7 @@ class MetaMenu @JvmOverloads constructor(
 		releaseNavigation = null
 		shownStage?.root?.removeCaptureListener(outsideListener)
 		shownStage = null
+		anchorButton = null
 		openValue.value = false
 		openButton.active = false
 		restoreRows()

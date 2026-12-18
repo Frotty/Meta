@@ -2,6 +2,7 @@ package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.Touchable
@@ -14,6 +15,7 @@ import de.fatox.meta.ui.MetaFocus
 import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.UiControlHelper
+import de.fatox.meta.ui.windows.MetaWindow
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -26,6 +28,62 @@ import org.junit.jupiter.api.Test
 class MetaMenuShortcutTest {
 	@BeforeEach fun setUp() = MetaHeadlessUi.install()
 	@AfterEach fun tearDown() = MetaHeadlessUi.dispose()
+
+	@Test
+	fun `optional window menu follows its button and releases navigation with the window`() {
+		val stage = Stage(ScreenViewport()).apply { viewport.update(640, 360, true) }
+		val toggle = MetaCheckBox("Group items")
+		val menu = MetaMenu("Options").apply { addItem(toggle) }
+		val window = object : MetaWindow("Tools", resizable = true, closeButton = true) {
+			fun options(menu: MetaMenu?) = setOptionsMenu(menu)
+		}
+		fun click(actor: Actor) {
+			val point = actor.localToStageCoordinates(Vector2(actor.width / 2f, actor.height / 2f))
+			assertTrue(stage.hit(point.x, point.y, true).isDescendantOf(actor))
+			stage.stageToScreenCoordinates(point)
+			stage.touchDown(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)
+			assertFalse(window.isDragging)
+			stage.touchUp(point.x.toInt(), point.y.toInt(), 0, Input.Buttons.LEFT)
+		}
+		try {
+			window.setDefault(420f, 100f, 220f, 240f)
+			stage.addActor(window)
+			assertNull(window.findActor<Actor>("meta.window.options"))
+			window.options(menu)
+			stage.draw()
+			val button = window.findActor<Actor>("meta.window.options")
+			val before = stage.root.captureListeners.size
+			val helper = inject<UiControlHelper>()
+			click(button)
+			assertTrue(menu.openValue.peek())
+			assertSame(toggle, helper.selectedActor)
+			assertTrue(menu.right <= stage.width)
+			val top = menu.top
+			window.moveBy(-150f, -20f)
+			stage.act(0f)
+			assertEquals(top - 20f, menu.top, 0.01f)
+			click(toggle)
+			assertTrue(toggle.isChecked)
+			assertTrue(menu.openValue.peek())
+			click(button)
+			assertNull(menu.stage)
+			click(button)
+			window.isVisible = false
+			assertFalse(helper.hasTransientControls)
+			assertNull(menu.stage)
+			window.isVisible = true
+			stage.act(1f)
+			stage.draw()
+			click(button)
+			assertTrue(menu.openValue.peek())
+			window.remove()
+			assertNull(menu.stage)
+			assertFalse(helper.hasTransientControls)
+			assertEquals(before, stage.root.captureListeners.size)
+		} finally {
+			stage.dispose()
+		}
+	}
 
 	@Test
 	fun `tall menus stay anchored and scroll by wheel and focus through resize and reopening`() {
