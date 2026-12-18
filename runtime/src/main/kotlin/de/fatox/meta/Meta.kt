@@ -28,6 +28,7 @@ import de.fatox.meta.entity.MetaEntityWorld
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.input.KeyListener
+import de.fatox.meta.ui.tabs.MetaTab
 import java.io.IOException
 import java.nio.file.Files
 import kotlin.reflect.KClass
@@ -40,10 +41,24 @@ class ScreenConfig {
 	internal val nameToClass: MutableMap<String, KClass<out Screen>> = mutableMapOf()
 	internal val classToName: MutableMap<KClass<out Screen>, String> = mutableMapOf()
 	internal val screenCreators: MutableMap<String, () -> Screen> = mutableMapOf()
+	internal val tabNames = mutableMapOf<KClass<out MetaTab>, String>()
+
+	/** Screens and tabs use the same directory namespace. Register a stable ID before changeTab. */
+	inline fun <reified T : MetaTab> registerTab(name: String, legacyName: String? = T::class.qualifiedName) =
+		registerTab(T::class, name, legacyName)
+
+	@PublishedApi
+	internal fun registerTab(type: KClass<out MetaTab>, name: String, legacyName: String?) {
+		require(name.isNotBlank() && type !in tabNames && name !in nameToClass && name !in tabNames.values) {
+			"Missing or duplicate tab layout ID: $name"
+		}
+		tabNames[type] = name
+		migrateScreenLayout(name, legacyName)
+	}
 
 	@PublishedApi
 	internal fun <T : Screen> register(screenClass: KClass<T>, name: String, creator: () -> T) {
-		require(nameToClass[name] == null) { "Name already registered: $name" }
+		require(name !in nameToClass && name !in tabNames.values) { "Name already registered: $name" }
 
 		nameToClass[name] = screenClass
 		classToName[screenClass] = name
@@ -69,17 +84,29 @@ internal fun FileHandle.migrateLayoutName(name: String) {
 inline fun <reified T : Screen> ScreenConfig.register(
 	name: String = T::class.qualifiedName ?: "",
 	noinline creator: () -> T,
+) = register(name, T::class.qualifiedName, creator)
+
+/** Pass the old persisted ID explicitly when the current build has already renamed the class. */
+inline fun <reified T : Screen> ScreenConfig.register(
+	name: String,
+	legacyName: String?,
+	noinline creator: () -> T,
 ) {
+	register(T::class, name, creator)
+	migrateScreenLayout(name, legacyName)
+}
+
+@PublishedApi
+internal fun migrateScreenLayout(name: String, legacyName: String?) {
+	if (legacyName == null) return
 	val gameName: String = canonicalAppStorageName(MetaInject.inject("gameName"))
 	val screenFolders = Gdx.files.external(".$gameName").child(MetaData.GLOBAL_DATA_FOLDER_NAME).list()
 	for (index in screenFolders.indices) {
 		val screenId = screenFolders[index]
-		if (screenId.isDirectory && screenId.name().equals(T::class.qualifiedName, ignoreCase = true)) {
+		if (screenId.isDirectory && screenId.name().equals(legacyName, ignoreCase = true)) {
 			screenId.migrateLayoutName(name)
 		}
 	}
-
-	register(T::class, name, creator)
 }
 
 abstract class Meta(

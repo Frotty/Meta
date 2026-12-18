@@ -3,6 +3,8 @@ package de.fatox.meta.api.model
 import com.badlogic.gdx.scenes.scene2d.ui.Window
 import de.fatox.meta.ui.windows.MetaDialog
 
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.window")
 data class MetaWindowData(
 	var name: String? = null,
 	var x: Float = 0f,
@@ -36,7 +38,7 @@ data class MetaWindowData(
 		this.y = metaWindow.y
 		this.width = metaWindow.width
 		this.height = metaWindow.height
-		this.dialog = MetaDialog::class.java.isInstance(metaWindow)
+		this.dialog = metaWindow is MetaDialog
 		this.viewportWidth = viewportWidth
 		this.viewportHeight = viewportHeight
 		updateAnchors(metaWindow, viewportWidth, viewportHeight)

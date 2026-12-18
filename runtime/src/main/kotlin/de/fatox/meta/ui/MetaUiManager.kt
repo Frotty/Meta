@@ -247,7 +247,9 @@ class MetaUiManager : UIManager {
 	}
 
 	override fun <T : MetaTab> changeTab(tabClass: KClass<T>) {
-		changeScreen(tabClass.qualifiedName!!)
+		changeScreen(screenConfig.tabNames[tabClass] ?: requireNotNull(tabClass.qualifiedName) {
+			"Register a layout ID for local tabs with ScreenConfig.registerTab"
+		})
 	}
 
 	private fun changeScreen(screenId: String) {
@@ -1080,8 +1082,8 @@ class MetaUiManager : UIManager {
 	override fun metaSave(name: String, windowData: Any) {
 		val key = screenMetaKey<Any>(name)
 		if (TimeUtils.timeSinceMillis(metaData.getCachedHandle(key).lastModified()) > SAVE_THROTTLE_MILLIS) {
-			metaData.save(key, windowData)
-			// A newer value just hit the disk; a stale pending value must not overwrite it later.
+			metaData.trySave(key, windowData)
+			// Even if this attempt failed, never flush an older snapshot over the current layout.
 			pendingSaves.remove(key)
 		} else {
 			// Throttled (leading edge). Remember the LATEST value and schedule a trailing flush, so the final state
@@ -1096,7 +1098,7 @@ class MetaUiManager : UIManager {
 	private fun flushPendingSaves() {
 		if (pendingSaves.isEmpty) return
 		pendingSaves.forEachEntryReentrant { key, value ->
-			metaData.save(key, value)
+			metaData.trySave(key, value)
 		}
 		pendingSaves.clear()
 	}

@@ -58,6 +58,7 @@ import de.fatox.meta.ui.components.MetaTextArea
 import de.fatox.meta.ui.components.MetaTextButton
 import de.fatox.meta.ui.components.MetaTextField
 import de.fatox.meta.ui.components.SliderWithButtons
+import de.fatox.meta.ui.components.MetaSegmentedMeter
 import de.fatox.meta.ui.tabs.MetaTab
 import de.fatox.meta.ui.windows.MetaWindow
 import kotlin.math.roundToInt
@@ -244,6 +245,7 @@ class SelectionPlaygroundWindow : MetaWindow("Selection & Progress", resizable =
 	}
 	private val spinnerModel = MetaIntSpinnerModel(4, 0, 12, 1)
 	private val slider = SliderWithButtons(0f, 100f, 5f, false).apply { value = 35f }
+	private val meter = MetaSegmentedMeter()
 	private val uiScaleSlider = SliderWithButtons(0.5f, 2f, 0.05f, false)
 	private val uiScaleLabel = MetaLabel("", MetaType.CAPTION, MetaColor.TEXT_MUTED)
 	private val loading = MetaLoadingSpinner(32f, 3.5f)
@@ -275,6 +277,8 @@ class SelectionPlaygroundWindow : MetaWindow("Selection & Progress", resizable =
 			}).growX().height(MetaControlSize.STANDARD.height).row()
 			add(fieldLabel("Slider")).width(105f)
 			add(slider).growX().height(MetaControlSize.STANDARD.height).row()
+			add(fieldLabel("Charge")).width(105f)
+			add(meter).growX().row()
 			add(fieldLabel("UI scale")).width(105f)
 			add(MetaTable().apply {
 				add(uiScaleSlider).growX().height(MetaControlSize.STANDARD.height)
@@ -287,6 +291,8 @@ class SelectionPlaygroundWindow : MetaWindow("Selection & Progress", resizable =
 	}
 
 	override fun onShown() {
+		meter.snapTo(slider.value / 100f)
+		reactiveScope.effect("playgroundCharge") { meter.fraction = slider.valueSignal.floatValue / 100f }
 		uiScaleSlider.value = playgroundUiRenderer.uiScale.peek().coerceIn(0.5f, 2f)
 		reactiveScope.subscribe(uiScaleSlider.committedValue) {
 			playgroundUiRenderer.uiScale.value = uiScaleSlider.committedValue.peek()
@@ -298,6 +304,7 @@ class SelectionPlaygroundWindow : MetaWindow("Selection & Progress", resizable =
 		reactiveScope.bindText(uiScaleLabel) { "${(uiScaleSlider.valueValue() * 100f).roundToInt()}%" }
 		reactiveScope.effect("selectionPlaygroundColorPreview") {
 			colorSwatch.selectedColor = pickedColor()
+			meter.fillColor.set(pickedColor())
 		}
 		reactiveScope.bindText(colorLabel) { "#${pickedColor()}" }
 		reactiveScope.bindText(summary) {

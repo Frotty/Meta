@@ -1,6 +1,10 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.Input.Keys
+import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.g2d.Batch
+import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import de.fatox.meta.injection.MetaInject.Companion.inject
@@ -19,6 +23,35 @@ import org.junit.jupiter.api.Test
 class MetaSelectBoxTest {
 	@BeforeEach fun setUp() = MetaHeadlessUi.install()
 	@AfterEach fun tearDown() = MetaHeadlessUi.dispose()
+
+	@Test
+	fun `a translated parent at fractional scale leaves the selected text on the physical grid`() {
+		val scale = 1.25f
+		MetaHeadlessUi.uiScale.value = scale
+		val box = object : MetaSelectBox<String>() {
+			fun drawSelection(batch: Batch) = drawItem(batch, style.font, "English", 7f, 23f, 240f)
+		}
+		val batch = object : SpriteBatch() {
+			var vertexCount = 0
+			override fun draw(texture: Texture, spriteVertices: FloatArray, offset: Int, count: Int) {
+				val matrix = transformMatrix.`val`
+				for (i in offset until offset + count step 5) {
+					val x = (spriteVertices[i] + matrix[Matrix4.M03]) * scale
+					val y = (spriteVertices[i + 1] + matrix[Matrix4.M13]) * scale
+					assertEquals(kotlin.math.round(x), x, 0.001f)
+					assertEquals(kotlin.math.round(y), y, 0.001f)
+					vertexCount++
+				}
+			}
+		}
+		try {
+			batch.transformMatrix = Matrix4().setToTranslation(713f, 578f, 0f)
+			box.drawSelection(batch)
+			assertEquals(4 * "English".length, batch.vertexCount)
+		} finally {
+			batch.dispose()
+		}
+	}
 
 	@Test
 	fun `opening above or below leaves a gap without pushing the popup off stage`() {

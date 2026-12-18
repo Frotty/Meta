@@ -1,6 +1,7 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.graphics.g2d.Batch
+import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.scenes.scene2d.Actor
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
@@ -9,6 +10,8 @@ import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.drawPixelSnapped
 import de.fatox.meta.api.graphics.physicalPixelsPerUnit
+import de.fatox.meta.api.graphics.snapTextX
+import de.fatox.meta.api.graphics.snapTextY
 import de.fatox.meta.api.extensions.cursorText
 import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.reactive.Signal
@@ -109,6 +112,17 @@ open class MetaTextField @JvmOverloads constructor(
 	override fun draw(batch: Batch, parentAlpha: Float) {
 		refreshFontIfStale()
 		drawPixelSnapped(batch, parentAlpha, style.font.physicalPixelsPerUnit()) { b, a -> super.draw(b, a) }
+	}
+
+	override fun drawText(batch: Batch, font: BitmapFont, x: Float, y: Float) {
+		val density = font.physicalPixelsPerUnit()
+		// TextField adds textOffset after this hook for alignment and horizontal scrolling.
+		super.drawText(batch, font, batch.snapTextX(x + textOffset, density) - textOffset, batch.snapTextY(y, density))
+	}
+
+	override fun drawMessageText(batch: Batch, font: BitmapFont, x: Float, y: Float, maxWidth: Float) {
+		val density = font.physicalPixelsPerUnit()
+		super.drawMessageText(batch, font, batch.snapTextX(x, density), batch.snapTextY(y, density), maxWidth)
 	}
 
 	private fun syncTextValue() {

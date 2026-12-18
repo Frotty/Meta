@@ -1,5 +1,3 @@
-#version 300 es
-precision mediump float;
 // Vertex attributes
 in vec3 a_position;
 in vec3 a_normal;

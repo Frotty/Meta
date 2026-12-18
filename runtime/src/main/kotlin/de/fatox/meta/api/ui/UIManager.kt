@@ -81,24 +81,39 @@ class WindowConfig {
 inline fun <reified T : MetaWindow> WindowConfig.register(
 	name: String = T::class.qualifiedName ?: "",
 	noinline creator: () -> T,
+) = register(name, T::class.qualifiedName, creator)
+
+inline fun <reified T : MetaWindow> WindowConfig.register(
+	name: String,
+	legacyName: String?,
+	noinline creator: () -> T,
 ) {
-	handleLegacyName<T>(name)
 	register(T::class, name, creator)
+	migrateWindowLayout(name, legacyName)
 }
 
 inline fun <reified T : MetaWindow> WindowConfig.registerSingleton(
 	name: String = T::class.qualifiedName ?: "",
 	noinline creator: () -> T,
+) = registerSingleton(name, T::class.qualifiedName, creator)
+
+inline fun <reified T : MetaWindow> WindowConfig.registerSingleton(
+	name: String,
+	legacyName: String?,
+	noinline creator: () -> T,
 ) {
-	handleLegacyName<T>(name)
 	registerSingleton(T::class, name, creator)
+	migrateWindowLayout(name, legacyName)
 }
 
 val logger = MetaLoggerFactory.logger {}
 
-inline fun <reified T : MetaWindow> handleLegacyName(name: String) {
-	val legacyName = T::class.qualifiedName ?: return
-	if (legacyName == name) return
+inline fun <reified T : MetaWindow> handleLegacyName(name: String) =
+	migrateWindowLayout(name, T::class.qualifiedName)
+
+@PublishedApi
+internal fun migrateWindowLayout(name: String, legacyName: String?) {
+	if (legacyName == null || legacyName == name) return
 	val gameName: String = canonicalAppStorageName(MetaInject.inject("gameName"))
 	val screenFolders = Gdx.files.external(".$gameName").child(MetaData.GLOBAL_DATA_FOLDER_NAME).list()
 	for (screenIndex in screenFolders.indices) {

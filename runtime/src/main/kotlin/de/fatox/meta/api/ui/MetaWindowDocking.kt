@@ -52,6 +52,8 @@ data class MetaDockConfig(
 }
 
 /** Per-screen user sizing for the two shared sidebars. Zero means "use the configured default". */
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.dock-layout")
 data class MetaDockLayoutData(
 	var leftWidth: Float = 0f,
 	var rightWidth: Float = 0f,

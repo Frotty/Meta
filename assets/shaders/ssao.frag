@@ -1,5 +1,3 @@
-#version 300 es
-precision highp float;
 
 in vec2 v_texCoord0;
 uniform sampler2D s_albedoTex;

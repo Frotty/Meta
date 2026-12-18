@@ -29,6 +29,26 @@ import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import kotlin.math.roundToInt
 
 internal const val FONT_ATLAS_OVERSAMPLE = 2f
+
+/** Independent of temporary label fitting and the separate icon atlas scale. */
+internal class MetaFontData(val pixelsPerUnit: Float, val nativeText: Boolean) :
+	FreeTypeFontGenerator.FreeTypeBitmapFontData()
+
+/** Rasterize at the final physical size. Share this policy with the splash before the UI atlas exists. */
+internal fun freeTypeParameters(physicalSize: Int, icon: Boolean = false) =
+	FreeTypeFontGenerator.FreeTypeFontParameter().apply {
+		size = physicalSize
+		hinting = FreeTypeFontGenerator.Hinting.Slight
+		kerning = true
+		minFilter = Texture.TextureFilter.Linear
+		magFilter = Texture.TextureFilter.Linear
+		if (!icon) {
+			// Keep FreeType's grayscale coverage. libGDX defaults darken and redraw the edges.
+			gamma = 1f
+			renderCount = 1
+		}
+	}
+
 private val log = MetaLoggerFactory.logger {}
 
 class MetaFontProvider : FontProvider {
@@ -267,13 +287,16 @@ class MetaFontProvider : FontProvider {
 	}
 
 	private fun generateFont(size: Int, type: FontType): BitmapFont {
-		// Rasterize at physical pixels (Meta UI scale x OS/backbuffer scale) so the glyph atlas is native-resolution,
-		// then scale the font down by the same factor so it still measures/lays out in logical UI units.
 		val scale = generationScale.coerceAtLeast(0.01f)
-		val rasterScale = scale * FONT_ATLAS_OVERSAMPLE
+		val rasterScale = if (type == FontType.ICON) scale * FONT_ATLAS_OVERSAMPLE else scale
 		val physicalSize = (size * rasterScale).roundToInt().coerceAtLeast(1)
 		val source = sourceFor(type) ?: return generateBitmapFallback(size, type)
-		val params = defaultFontParam(physicalSize, type)
+		val params = freeTypeParameters(physicalSize, icon = type == FontType.ICON).apply {
+			incremental = true
+			// Keep art and text on the same page so UI rows can share a batch.
+			packer = sharedGlyphPacker()
+			characters = if (type == FontType.ICON) ICON_MEASURE_STRING else INITIAL_TEXT_CHARS
+		}
 		val font = generateFreeTypeFont(type, source, params)
 			?: return generateBitmapFallback(size, type)
 		configureGeneratedFont(font, rasterScale)
@@ -286,11 +309,12 @@ class MetaFontProvider : FontProvider {
 		params: FreeTypeFontGenerator.FreeTypeFontParameter,
 	): BitmapFont? {
 		try {
-			return if (type == FontType.ICON) {
-				source.generator.generateFont(params, iconFontData())
-			} else {
-				source.generator.generateFont(params)
+			val data = MetaFontData(generationScale, nativeText = type != FontType.ICON)
+			if (type == FontType.ICON) {
+				data.xChars = ICON_MEASURE_CHARS
+				data.capChars = ICON_MEASURE_CHARS
 			}
+			return source.generator.generateFont(params, data)
 		} catch (failure: RuntimeException) {
 			disableGenerator(type, source)
 			if (!source.isBundledFallback) {
@@ -316,8 +340,7 @@ class MetaFontProvider : FontProvider {
 		for (i in 0 until font.regions.size) {
 			font.regions[i].texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
 		}
-		// The atlas is intentionally oversampled, so a whole logical unit is not one atlas texel. Let the
-		// physical-pixel snap helpers control the draw origin instead of rounding glyph positions to logical units.
+		// A logical unit need not be a device pixel. Let widgets position text on the physical grid.
 		font.setUseIntegerPositions(false)
 	}
 
@@ -405,41 +428,10 @@ class MetaFontProvider : FontProvider {
 		return (uiRenderer.uiScale.peek() * contentScale).coerceAtLeast(0.01f)
 	}
 
-	private fun defaultFontParam(
-		requestedSize: Int,
-		type: FontType,
-	): FreeTypeFontGenerator.FreeTypeFontParameter {
-		return FreeTypeFontGenerator.FreeTypeFontParameter().apply {
-			incremental = true
-			// Glyphs go on the skin's atlas page. Without this, a widget's background and its text come from
-			// different textures and SpriteBatch flushes between them, so a row of buttons costs two draw calls
-			// each no matter how few textures exist in total.
-			packer = sharedGlyphPacker()
-			// Sample the oversampled glyphs with linear filtering when drawing at device resolution.
-			minFilter = Texture.TextureFilter.Linear
-			magFilter = Texture.TextureFilter.Linear
-			hinting = FreeTypeFontGenerator.Hinting.Slight
-			kerning = true
-			size = requestedSize
-			if (type == FontType.ICON) {
-				characters = ICON_MEASURE_STRING
-			} else {
-				// Preserve FreeType's grayscale coverage. libGDX's gamma and repeated compositing reshape the
-				// partially covered pixels before the GPU samples them, making small diagonals look stepped.
-				gamma = 1f
-				renderCount = 1
-			}
-		}
-	}
-
-	private fun iconFontData(): FreeTypeFontGenerator.FreeTypeBitmapFontData {
-		return FreeTypeFontGenerator.FreeTypeBitmapFontData().apply {
-			xChars = ICON_MEASURE_CHARS
-			capChars = ICON_MEASURE_CHARS
-		}
-	}
-
 	private companion object {
+		// Basic Latin, punctuation and the missing glyph are ready before the first layout.
+		// Incremental generation covers localized strings without packing every face up front.
+		private val INITIAL_TEXT_CHARS = FreeTypeFontGenerator.DEFAULT_CHARS.substringBefore('\u007f') + "…–—"
 		private val ICON_MEASURE_CHARS = Character.toChars(0xEA13)
 		private val ICON_MEASURE_STRING = String(ICON_MEASURE_CHARS)
 	}

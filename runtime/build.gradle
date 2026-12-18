@@ -3,6 +3,8 @@
 // it GdxTestEnvironment lived in src/test and shipped nowhere, so `MetaLayout`
 // was reachable downstream and the headless boot it needs was not.
 apply plugin: 'java-test-fixtures'
+apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
+apply from: rootProject.file('gradle/native-metadata.gradle')
 
 kotlin.sourceSets.main.kotlin.srcDir('src/jvm/kotlin')
 
@@ -11,6 +13,8 @@ eclipse.project.name = appName + '-runtime'
 
 dependencies {
 	api "com.badlogicgames.gdx:gdx:$gdxVersion"
+	api "org.jetbrains.kotlinx:kotlinx-serialization-core:$serializationVersion"
+	implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:$serializationVersion"
 	api "com.badlogicgames.gdx-controllers:gdx-controllers-core:$gdxControllersVersion"
 	implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
 	implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kotlinVersion"

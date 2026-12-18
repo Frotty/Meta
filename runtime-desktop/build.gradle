@@ -5,6 +5,12 @@ dependencies {
 	api project(":runtime")
 	api "com.badlogicgames.gdx:gdx:$gdxVersion"
 	api "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
+	// Keep the backend's bindings and native classifiers together, including in published Gradle metadata.
+	constraints {
+		['lwjgl', 'lwjgl-glfw', 'lwjgl-jemalloc', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-opengles', 'lwjgl-stb'].each {
+			api "org.lwjgl:$it:$lwjglVersion"
+		}
+	}
 	implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
 	implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
 

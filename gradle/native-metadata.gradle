@@ -1,0 +1,82 @@
+// Compile this fixture on ordinary builds. Only the opt-in task resolves ProGuard and GraalVM.
+sourceSets {
+	metadataSmoke {
+		compileClasspath += main.output + main.compileClasspath
+	}
+}
+tasks.named('check') { dependsOn 'metadataSmokeClasses' }
+
+configurations {
+	metadataProguard { canBeConsumed = false }
+}
+repositories {
+	mavenCentral { content { onlyForConfigurations('metadataProguard') } }
+}
+dependencies {
+	metadataProguard "com.guardsquare:proguard-base:$proguardVersion"
+}
+
+def work = layout.buildDirectory.dir('metadataSmoke')
+def probeJar = tasks.register('metadataSmokeJar', Jar) {
+	archiveFileName = 'input.jar'
+	destinationDirectory = work
+	from sourceSets.main.output.classesDirs
+	from sourceSets.metadataSmoke.output.classesDirs
+}
+
+def graal = javaToolchains.launcherFor {
+	languageVersion = JavaLanguageVersion.of(25)
+	vendor = JvmVendorSpec.GRAAL_VM
+	nativeImageCapable = true
+}
+def main = 'de.fatox.meta.MetadataSmokeKt'
+def renamed = work.map { it.file('renamed.jar') }
+def windows = System.getProperty('os.name').startsWith('Windows')
+def libs = files(configurations.runtimeClasspath)
+def graalHome = graal.map { it.metadata.installationPath }
+def obfuscate = tasks.register('obfuscateMetadataSmoke', JavaExec) {
+	dependsOn probeJar
+	classpath = configurations.metadataProguard
+	mainClass = 'proguard.ProGuard'
+	workingDir = work.get().asFile
+	inputs.files(libs, probeJar)
+	outputs.files(renamed, work.map { it.file('mapping.txt') })
+	// Gradle tracks changes to the rules too. ProGuard's own timestamp check only sees jars.
+	args '-forceprocessing', '-injars', 'input.jar', '-outjars', 'renamed.jar', '-printmapping', 'mapping.txt'
+	// Listing tasks and importing the project into an IDE must not resolve the native toolchain.
+	inputs.file(graalHome.map { it.file('jmods/java.base.jmod') })
+	doFirst {
+		args '-libraryjars', graalHome.get().file('jmods/java.base.jmod').asFile.path + '(!**.jar;!module-info.class)'
+		args '-libraryjars', libs.asPath
+	}
+	// Only the runtime is renamed. Native Image does reachability elimination. No model keep rules.
+	args '-dontshrink', '-dontoptimize', '-dontnote', '-dontwarn', '-dontusemixedcaseclassnames',
+		'-useuniqueclassmembernames', '-adaptclassstrings', '-keepattributes', 'Exceptions,InnerClasses,Signature,*Annotation*,EnclosingMethod',
+		'-keep', "class ${main} { public static void main(...); }",
+		'-keepclassmembernames', 'enum * { public static **[] values(); public static ** valueOf(java.lang.String); }'
+}
+
+def binary = work.map { it.file(windows ? 'storeprobe.exe' : 'storeprobe') }
+def compileProbe = tasks.register('compileNativeMetadata', Exec) {
+	dependsOn obfuscate
+	workingDir = work.get().asFile
+	inputs.files(renamed, libs)
+	outputs.file(binary)
+	def compiler = graalHome.map { it.file(windows ? 'bin/native-image.cmd' : 'bin/native-image') }
+	inputs.file(compiler)
+	inputs.file(graalHome.map { it.file('release') })
+	def cp = files(renamed, libs)
+	doFirst {
+		executable = compiler.get().asFile
+		args '--no-fallback', '-Ob', '-J-Xmx4g', '--parallelism=4',
+			'-cp', cp.asPath, '-o', 'storeprobe', main
+	}
+}
+
+tasks.register('verifyNativeMetadata', Exec) {
+	group = 'verification'
+	description = 'Tests obfuscated MetaData in a GraalVM native executable without custom reflection configuration.'
+	dependsOn compileProbe
+	workingDir = work.get().asFile
+	executable = binary.get().asFile
+}

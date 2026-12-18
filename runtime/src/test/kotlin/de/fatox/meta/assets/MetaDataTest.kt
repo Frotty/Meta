@@ -30,6 +30,60 @@ class TestSettings {
 }
 
 class MetaDataTest {
+	@Test
+	fun `unchanged large snapshots and same length late changes`() {
+		withMetaData { store, root ->
+			val key = MetaDataKey<TestSettings>("snapshot.json")
+			val prefix = "AΩ".repeat(32768)
+			val settings = TestSettings().apply { difficulty = prefix + "x" }
+			val file = store.save(key, settings).file()
+			assertTrue(file.setLastModified(1000000000L))
+			val stamp = file.lastModified()
+			store.save(key, settings)
+			assertEquals(stamp, file.lastModified())
+			val originalBytes = file.readBytes()
+			file.appendText("trailing bytes")
+			store.save(key, settings)
+			assertTrue(file.readBytes().contentEquals(originalBytes))
+			file.writeBytes(originalBytes.copyOf(originalBytes.size - 1))
+			store.save(key, settings)
+			assertTrue(file.readBytes().contentEquals(originalBytes))
+			settings.difficulty = prefix + "y"
+			store.save(key, settings)
+			assertEquals(settings.difficulty, newMetaData(root).stored(key)?.difficulty)
+		}
+	}
+
+	@Test
+	fun `autosave reports a blocked directory while explicit saves still throw`() {
+		withMetaData { store, root ->
+			val key = MetaDataKey<TestSettings>("layout/window")
+			val blocker = root.child("layout")
+			blocker.writeString("keep", false)
+			assertEquals(false, store.trySave(key, TestSettings()))
+			assertFailsWith<java.io.IOException> { store.save(key, TestSettings()) }
+			assertEquals("keep", blocker.readString())
+			assertTrue(blocker.delete())
+			assertTrue(store.trySave(key, TestSettings()))
+			assertEquals("normal", newMetaData(root).stored(key)?.difficulty)
+		}
+	}
+
+	@Test
+	fun `settings stay live during a write failure and the next update persists`() {
+		withMetaData { store, root ->
+			MetaInject.global { singleton(store) }
+			MetaAudioVideoState.initialize(MetaAudioVideoData())
+			val path = store.getCachedHandle(audioVideoDataKey).file()
+			assertTrue(path.mkdir())
+			MetaAudioVideoState.update { maxFps = 144 }
+			assertEquals(144, MetaAudioVideoState.current().maxFps)
+			assertTrue(path.delete())
+			MetaAudioVideoState.update { width = 1280 }
+			assertEquals(144, newMetaData(root).get(audioVideoDataKey, MetaAudioVideoData::class).maxFps)
+		}
+	}
+
 	/**
 	 * The failure a player actually hits: the game is killed while settings are being written, so the file on disk is
 	 * a partial one, and the next launch has to decide what to do with it.
@@ -712,6 +766,7 @@ class MetaDataTest {
 
 			val store = newMetaData(root)
 			assertEquals(0.5f, store.get(key, TestSettings::class).masterVolume, "should hand back a default")
+			assertEquals(false, store.trySave(key, TestSettings()))
 			store.save(key, TestSettings().apply { difficulty = "defaults" })
 			assertTrue(file.isDirectory, "a default was written over a value that could not be read")
 

@@ -6,26 +6,26 @@ import de.fatox.meta.reactive.batch
 import de.fatox.meta.reactive.intSignal
 import java.util.EnumMap
 
-enum class MetaUiAction {
-	NAVIGATE_UP,
-	NAVIGATE_DOWN,
-	NAVIGATE_LEFT,
-	NAVIGATE_RIGHT,
-	CONFIRM,
-	BACK,
+enum class MetaUiAction(internal val wireId: String) {
+	NAVIGATE_UP("NAVIGATE_UP"),
+	NAVIGATE_DOWN("NAVIGATE_DOWN"),
+	NAVIGATE_LEFT("NAVIGATE_LEFT"),
+	NAVIGATE_RIGHT("NAVIGATE_RIGHT"),
+	CONFIRM("CONFIRM"),
+	BACK("BACK"),
 }
 
-enum class MetaControllerButton {
-	A,
-	B,
-	X,
-	Y,
-	START,
-	BACK,
-	DPAD_UP,
-	DPAD_DOWN,
-	DPAD_LEFT,
-	DPAD_RIGHT;
+enum class MetaControllerButton(internal val wireId: String) {
+	A("A"),
+	B("B"),
+	X("X"),
+	Y("Y"),
+	START("START"),
+	BACK("BACK"),
+	DPAD_UP("DPAD_UP"),
+	DPAD_DOWN("DPAD_DOWN"),
+	DPAD_LEFT("DPAD_LEFT"),
+	DPAD_RIGHT("DPAD_RIGHT");
 
 	fun code(controller: Controller): Int {
 		val mapping = controller.mapping
@@ -245,7 +245,7 @@ class MetaUiInputBindings {
 	private fun String.toUiActionOrNull(): MetaUiAction? {
 		for (index in MetaUiAction.entries.indices) {
 			val action = MetaUiAction.entries[index]
-			if (action.name == this) return action
+			if (action.wireId == this) return action
 		}
 		return null
 	}
@@ -253,7 +253,7 @@ class MetaUiInputBindings {
 	private fun String.toControllerButtonOrNull(): MetaControllerButton? {
 		for (index in MetaControllerButton.entries.indices) {
 			val button = MetaControllerButton.entries[index]
-			if (button.name == this) return button
+			if (button.wireId == this) return button
 		}
 		return null
 	}

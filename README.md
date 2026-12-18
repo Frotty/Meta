@@ -58,6 +58,104 @@ branch versions.
 
 Applications supply their own SLF4J 2.x provider. Update any SLF4J 1.7 binding when upgrading an existing launcher.
 
+### Desktop graphics
+
+Choose one graphics profile per process before starting `Lwjgl3Application`. You can configure the window
+before or after constructing your `Meta` application. Meta preserves the shader prefixes set by the launcher.
+
+```kotlin
+val config = Lwjgl3ApplicationConfiguration()
+val backend = MetaDesktopGraphics.configure2D(config, preferAngle = "--opengl" !in args)
+Lwjgl3Application(game, config)
+```
+
+For sprite games, `configure2D` uses OpenGL 2.1 / GLSL 120 on Linux and macOS. On Windows x64 it prefers
+ANGLE / Direct3D 11 when the game packages the following optional dependencies. Missing libraries or a
+failed GLES JNI preflight select desktop OpenGL. If driver initialization itself fails, restart with
+`--opengl`. The launcher above implements that override.
+
+```groovy
+runtimeOnly("com.badlogicgames.gdx:gdx-lwjgl3-angle:$gdxVersion") {
+    exclude group: 'org.lwjgl', module: 'lwjgl-opengles'
+}
+runtimeOnly "org.lwjgl:lwjgl-opengles:$lwjglVersion"
+runtimeOnly "org.lwjgl:lwjgl-opengles:$lwjglVersion:natives-windows"
+```
+
+For the editor, multisample textures or multiple render targets, use
+`MetaDesktopGraphics.configureGL33(config)`. It requests desktop OpenGL 3.3 and supplies the GLSL 330
+version directive and scene2d compatibility macros. Omit a separate `#version` in shaders using this prefix.
+On macOS add `-XstartOnFirstThread` to the JVM arguments.
+
+### HUD and settings
+
+Meta rasterizes regular, bold and monospace text with FreeType at the final physical size, with
+light hinting, kerning and a single grayscale pass. A 16-unit label at 125% uses a 20 px face on
+a 1× display and a 40 px face on a 2× display. Remix icons retain their own 2× sampling.
+Use measured widget widths for wrapping because glyph advances can change with scale.
+
+The UI font cache starts with basic Latin letters, digits and common punctuation. For localized
+menus, lay out translated strings during startup to load additional glyphs before the first
+visible frame.
+
+`MetaSegmentedMeter(segments = 10)` shows a normalized `fraction` with a brief trail on loss. Set
+`meter.fillColor.set(MetaColor.POSITIVE)` to change the fill. Bind the fraction in a screen effect or
+write it directly during gameplay. Call `meter.snapTo(fraction)` when assigning a pooled widget to another
+entity. The trail respects `MetaMotion.enabled`. Try the slider in the playground's **Selection & Progress** panel.
+
+For settings that can stay live in memory if the disk is unavailable, `MetaData.trySave(key, value)`
+returns false and logs the failure. Retry with the latest snapshot on the next change. Explicit saves
+can keep using `save` to receive I/O exceptions. Both paths preserve the unreadable-key guard.
+
+### Obfuscation and save files
+
+Meta's display settings, window and dock layouts, and input profiles use generated Kotlin serializers.
+The default store still reads libGDX minimal JSON and writes standard JSON with default values omitted.
+Unregistered game types keep the reflective libGDX fallback. Register each game type before its first
+use, then switch to `MetaData.strict()` to make a missing registration fail immediately. Apply
+`org.jetbrains.kotlin.plugin.serialization` at the game's Kotlin version to generate serializers.
+
+```kotlin
+@Serializable
+@SerialName("game.progress")
+data class Progress(@SerialName("score") val points: Int = 0)
+
+val progress = MetaDataKey<Progress>("progress")
+val store = MetaData.strict().apply {
+    register(Progress::class, Progress.serializer()) { Progress() }
+}
+```
+
+Keep the serialized names, defaults and keys stable. The serializer and factory are called directly.
+Avoid reflective serializers inside a custom format. Check any other users of a model, including
+libGDX JSON and localization, before dropping their ProGuard rules.
+
+For private records use `MetaData.encrypted(dedicatedRoot, deviceKey)` with the same registration.
+Supply a persistent AES key from platform key storage. Never bundle a shared key or generate a new
+one each launch. Plan key backup or recovery before shipping. The binary format uses AES-GCM with
+a fresh nonce per rewrite and authenticates the version, logical key and serializer name. Keep keys
+distinct across profiles sharing a secret. Directory names and filenames remain visible. A player
+can restore an older valid file, and a client with access to the key can create valid records.
+Keep authoritative multiplayer state on the server.
+
+This store authenticates every read and verifies existing data before replacement. A wrong key,
+changed record or plaintext file yields `StoredValue.Unreadable`. Handle that result before using
+defaults. For migration, read the old store, write to the dedicated store and verify a fresh read
+before retiring the original. Existing settings stay plaintext until the game opts in.
+
+Use stable IDs in `ScreenConfig.screens()` and `WindowConfig.windows()`, for example
+`register("play") { PlayScreen() }`, `registerTab<InventoryTab>("inventory")` and
+`registerSingleton("map") { MapWindow() }`. The default migration looks for the old qualified
+class name. Pass `legacyName` explicitly when names have already changed, or `null` for a new ID.
+If using ProGuard's `-adaptclassstrings`, ensure it leaves legacy ID literals intact or migrate
+before renaming classes. Unregistered tabs and unnamed registrations still use class names.
+
+Run `./gradlew :runtime:verifyNativeMetadata` with a discoverable GraalVM 25 JDK and its platform
+C/C++ build tools. This opt-in check uses ProGuard to rename the runtime, compiles a native executable
+without custom reflection metadata and exercises the built-in settings, old files and encrypted records.
+Inspect `runtime/build/metadataSmoke/mapping.txt` to see which names changed. The probe leaves dependencies
+on the classpath unchanged. Test the final game separately with its own packaging and keep rules.
+
 ## Runtime conventions
 
 - Build visible text with the TTF-backed `Meta*` widgets, not raw scene2d text controls.
@@ -247,11 +345,10 @@ To inspect the current window chrome, docking, and controls, launch the playgrou
 .\gradlew.bat :editor-desktop:runMetaUiPlayground
 ```
 
-Run `.\gradlew.bat :editor-desktop:verifyEditorGraphics` on a desktop with OpenGL to check the
-bundled editor shader and read back rendered pixels before and after a framebuffer resize. The
-fixture uses hidden windows with zero and four backbuffer samples and prints shader compilation
-and resize timings. The runtime and editor unit tests cover render order, attachment combinations,
-and shader discovery without a graphics driver.
+Run `.\gradlew.bat :editor-desktop:verifyEditorGraphics` on a desktop to check HUD pixels on OpenGL
+and, on Windows x64, ANGLE/D3D11. The OpenGL 3.3 probes also compile the bundled shader pairs and
+read back resized framebuffers with zero and four window samples. Each profile uses a hidden window
+in a fresh JVM so GLFW callbacks from one application cannot leak into the next.
 
 For UI changes, add geometry or behavior coverage using the runtime's test fixtures. Downstream Gradle builds
 can use them with `testImplementation testFixtures("com.github.Frotty.Meta:runtime:<commit>")`. The fixture

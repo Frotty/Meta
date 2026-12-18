@@ -16,7 +16,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.physicalPixelsPerUnit
-import de.fatox.meta.api.graphics.snapToPhysicalPixel
+import de.fatox.meta.api.graphics.snapTextX
+import de.fatox.meta.api.graphics.snapTextY
 import de.fatox.meta.api.extensions.cursorPointer
 import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.reactive.Signal
@@ -81,8 +82,8 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 		val pixelsPerUnit = font.physicalPixelsPerUnit()
 		return super.drawItem(
 			batch, font, item,
-			snapToPhysicalPixel(x, pixelsPerUnit),
-			snapToPhysicalPixel(y, pixelsPerUnit),
+			batch.snapTextX(x, pixelsPerUnit),
+			batch.snapTextY(y, pixelsPerUnit),
 			(width - CHEVRON_RESERVED_WIDTH).coerceAtLeast(0f),
 		)
 	}
@@ -153,8 +154,8 @@ open class MetaSelectBox<T>(private val fontSize: Int = MetaType.BODY) : SelectB
 						val pixelsPerUnit = font.physicalPixelsPerUnit()
 						return super.drawItem(
 							batch, font, index, item,
-							snapToPhysicalPixel(x, pixelsPerUnit),
-							snapToPhysicalPixel(y, pixelsPerUnit),
+							batch.snapTextX(x, pixelsPerUnit),
+							batch.snapTextY(y, pixelsPerUnit),
 							width,
 						)
 					}

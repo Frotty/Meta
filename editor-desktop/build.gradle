@@ -62,16 +62,39 @@ tasks.named('check') {
 	dependsOn tasks.named('graphicsSmokeClasses')
 }
 
-tasks.register('verifyEditorGraphics', JavaExec) {
-	group = 'verification'
-	description = 'Checks the bundled editor shader and reads back resized framebuffers in a hidden desktop window.'
-	classpath = sourceSets.graphicsSmoke.runtimeClasspath
-	mainClass = 'de.fatox.meta.desktop.EditorGraphicsSmokeKt'
-	workingDir = rootProject.file('assets').path
-	jvmArgs rootProject.ext.metaJava25JvmArgs
-	if (OperatingSystem.current() == OperatingSystem.MAC_OS) {
-		jvmArgs += "-XstartOnFirstThread"
+dependencies {
+	// Only the Windows probe needs ANGLE. The editor itself uses GL33 multisample targets.
+	graphicsSmokeRuntimeOnly("com.badlogicgames.gdx:gdx-lwjgl3-angle:$gdxVersion") {
+		exclude group: 'org.lwjgl', module: 'lwjgl-opengles'
 	}
+	graphicsSmokeRuntimeOnly "org.lwjgl:lwjgl-opengles:$lwjglVersion"
+	graphicsSmokeRuntimeOnly "org.lwjgl:lwjgl-opengles:$lwjglVersion:natives-windows"
+}
+
+// Each application gets a fresh GLFW lifetime. Restarting libGDX in one JVM can reuse a freed callback.
+def profiles = ['gl33', 'gl33-msaa', 'gl21']
+if (OperatingSystem.current().isWindows() && System.getProperty('os.arch') in ['amd64', 'x86_64']) {
+	profiles.add('angle')
+}
+def probes = profiles.collect { profile ->
+	tasks.register("probeGraphics-${profile}", JavaExec) {
+		group = 'verification'
+		classpath = sourceSets.graphicsSmoke.runtimeClasspath
+		mainClass = 'de.fatox.meta.desktop.EditorGraphicsSmokeKt'
+		workingDir = rootProject.file('assets').path
+		// Concurrent probes must not contend for DLLs or extract a fallback copy into packaged assets.
+		systemProperty 'org.lwjgl.system.SharedLibraryExtractPath',
+			layout.buildDirectory.dir("graphicsSmoke/${profile}/natives").get().asFile.absolutePath
+		jvmArgs rootProject.ext.metaJava25JvmArgs
+		args profile
+		if (OperatingSystem.current().isMacOsX()) jvmArgs '-XstartOnFirstThread'
+	}
+}
+
+tasks.register('verifyEditorGraphics') {
+	group = 'verification'
+	description = 'Checks desktop UI profiles, editor shaders and framebuffer readback in hidden windows.'
+	dependsOn probes
 }
 
 jar {
