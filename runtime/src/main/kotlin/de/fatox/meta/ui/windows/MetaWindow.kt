@@ -38,6 +38,7 @@ import de.fatox.meta.ui.refreshFontsRecursively
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
 import de.fatox.meta.ui.components.MetaIconButton
+import de.fatox.meta.ui.components.MetaMenu
 import de.fatox.meta.ui.components.MetaResizeGrip
 import de.fatox.meta.ui.components.MetaScrollPane
 import de.fatox.meta.ui.components.MetaSeparator
@@ -102,6 +103,11 @@ abstract class MetaWindow(
 	// Preallocated so entrances don't allocate a capturing lambda per show.
 	private val resetEntranceTransform = Runnable { setTransform(false) }
 	private val headerEnabled = hasHeader
+	private var optionsMenu: MetaMenu? = null
+	private val exitButton = if (closeButton) headerButton("ri-close-line").apply {
+		setColor(1f, 1f, 1f, 0.72f)
+		onChange { close() }
+	} else null
 	private var metaResizable = resizable
 	internal var dockSide: MetaDockSide? = null
 		private set
@@ -197,36 +203,7 @@ abstract class MetaWindow(
 		fontGeneration = fontProvider.fontGeneration
 		applyWindowMetrics()
 
-		titleTable.apply {
-			clearChildren()
-			isVisible = headerEnabled
-			left().top()
-			add(titleLabel).growX().minWidth(0f).height(HEADER_CONTENT_HEIGHT)
-				.padLeft(MetaSpacing.LG).padRight(MetaSpacing.SM).padTop(MetaSpacing.XS).padBottom(MetaSpacing.XS)
-			if (closeButton) {
-				val exitButton = MetaIconButton("ri-close-line").apply {
-					setColor(1f, 1f, 1f, 0.72f)
-					setIconSize(16f)
-					onChange { close() }
-					addListener(object : InputListener() {
-						override fun touchDown(
-							event: InputEvent,
-							x: Float,
-							y: Float,
-							pointer: Int,
-							button: Int
-						): Boolean {
-							event.stop()
-							return false
-						}
-					})
-				}
-				add(exitButton).size(CLOSE_BUTTON_SIZE).pad(3f).padRight(MetaSpacing.SM)
-			}
-			row()
-			add(headerSeparator).colspan(if (closeButton) 2 else 1).growX().height(HEADER_SEPARATOR_HEIGHT)
-				.padLeft(MetaSpacing.LG).padRight(MetaSpacing.LG)
-		}
+		layoutHeader()
 
 		// libGDX Window expands every detected resize edge by an additional 25 px. Keep its resize path disabled and
 		// use Meta's precise capture listener so scroll panes and other content cannot steal a resize press.
@@ -241,6 +218,51 @@ abstract class MetaWindow(
 			.padTop(MetaSpacing.XS).padLeft(MetaSpacing.XS).padRight(MetaSpacing.SM).padBottom(MetaSpacing.XS)
 		row()
 		addActor(resizeIndicator)
+	}
+
+	/** Installs a window-owned overflow menu before Close. Pass null to remove the affordance. */
+	protected fun setOptionsMenu(menu: MetaMenu?) {
+		require(headerEnabled) { "Window options require a visible header" }
+		if (optionsMenu === menu) return
+		optionsMenu?.hidePopup()
+		optionsMenu = menu
+		layoutHeader()
+	}
+
+	private fun headerButton(icon: String) = MetaIconButton(icon).apply {
+		setIconSize(16f)
+		// A button press must not also start dragging the window.
+		addListener(object : InputListener() {
+			override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+				event.stop()
+				return false
+			}
+		})
+	}
+
+	private fun layoutHeader() {
+		titleTable.apply {
+			clearChildren()
+			isVisible = headerEnabled
+			left().top()
+			add(titleLabel).growX().minWidth(0f).height(HEADER_CONTENT_HEIGHT)
+				.padLeft(MetaSpacing.LG).padRight(MetaSpacing.SM).padTop(MetaSpacing.XS).padBottom(MetaSpacing.XS)
+			val menu = optionsMenu
+			if (menu != null) {
+				val options = headerButton("ri-more-2-fill").apply button@{
+					name = "meta.window.options"
+					onChange {
+						if (menu.openValue.peek()) menu.hidePopup() else menu.showBelowButton(this@button)
+					}
+				}
+				add(options).size(HEADER_BUTTON_SIZE).pad(3f).padRight(if (exitButton == null) MetaSpacing.SM else 3f)
+			}
+			if (exitButton != null) add(exitButton).size(HEADER_BUTTON_SIZE).pad(3f).padRight(MetaSpacing.SM)
+			val columns = cells.size
+			row()
+			add(headerSeparator).colspan(columns).growX().height(HEADER_SEPARATOR_HEIGHT)
+				.padLeft(MetaSpacing.LG).padRight(MetaSpacing.LG)
+		}
 	}
 
 	fun setDefaultSize(width: Float, height: Float) {
@@ -326,6 +348,7 @@ abstract class MetaWindow(
 	}
 
 	override fun setVisible(visible: Boolean) {
+		if (!visible) optionsMenu?.hidePopup()
 		super.setVisible(visible)
 		// Drop any pending entrance first so rapid show/hide can't stack conflicting alpha/scale actions.
 		fadeInAction?.let { removeAction(it) }
@@ -358,6 +381,7 @@ abstract class MetaWindow(
 
 	/** Manager-owned capture isolation skips presentation without mutating visibility, layout, or title geometry. */
 	internal fun setManagerConcealed(concealed: Boolean) {
+		if (concealed) optionsMenu?.hidePopup()
 		managerConcealed = concealed
 	}
 
@@ -490,6 +514,7 @@ abstract class MetaWindow(
 	 * and dispose the scope, tearing down every binding created during this presentation.
 	 */
 	override fun setStage(stage: Stage?) {
+		if (this.stage !== stage) optionsMenu?.hidePopup()
 		val wasOnStage = this.stage != null
 		if (wasOnStage && stage == null && startDrag) {
 			clearDockPreview()
@@ -719,7 +744,7 @@ abstract class MetaWindow(
 		const val HEADER_CONTENT_HEIGHT = 30f
 		const val HEADER_SEPARATOR_HEIGHT = 2f
 		const val BORDER_PAD = 1f
-		const val CLOSE_BUTTON_SIZE = 24f
+		const val HEADER_BUTTON_SIZE = 24f
 		const val EDGE_RESIZE_SIZE = 4f
 		const val DOCK_RESIZE_SIZE = 8f
 		const val CORNER_RESIZE_SIZE = 24f
