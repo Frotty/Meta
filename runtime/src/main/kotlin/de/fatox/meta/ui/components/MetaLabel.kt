@@ -19,6 +19,7 @@ import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.physicalPixelsPerStageUnit
 import de.fatox.meta.api.graphics.physicalPixelsPerUnit
 import de.fatox.meta.api.graphics.snapToPhysicalPixel
+import de.fatox.meta.graphics.font.MetaFontData
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.ui.FontGenerationTracker
 import de.fatox.meta.ui.FontRefreshable
@@ -152,8 +153,12 @@ open class MetaLabel @JvmOverloads constructor(
 		val font = bitmapFontCache.font
 		val oldScaleX = font.scaleX
 		val oldScaleY = font.scaleY
+		val originalDescent = font.descent
 		if (fontScaleX != oldScaleX || fontScaleY != oldScaleY) font.data.setScale(fontScaleX, fontScaleY)
 		computePrefSize()
+		// FreeType's descent already includes the current display and fit scales. Reserve the same
+		// single descent as the original 2x layout at 100%, independent of the atlas resolution.
+		prefSize.y -= if (font.data is MetaFontData) font.descent else originalDescent * fontScaleY * 2
 		if (fontScaleX != oldScaleX || fontScaleY != oldScaleY) font.data.setScale(oldScaleX, oldScaleY)
 	}
 
@@ -170,6 +175,8 @@ open class MetaLabel @JvmOverloads constructor(
 	override fun layout() {
 		fontTracker.refreshIfStale(this)
 		val font = bitmapFontCache.font
+		// A fitted label temporarily changes the shared font's scale, never the display density.
+		val physicalScale = font.physicalPixelsPerUnit()
 		val oldScaleX = font.scaleX
 		val oldScaleY = font.scaleY
 		if (fontScaleX != oldScaleX || fontScaleY != oldScaleY) font.data.setScale(fontScaleX, fontScaleY)
@@ -213,13 +220,17 @@ open class MetaLabel @JvmOverloads constructor(
 		}
 		if (!bitmapFontCache.font.isFlipped) y += textHeight
 		layoutText(font, textWidth, wrap)
-		// The font atlas is rasterized at [physicalScale] and its data scaled back into UI units. Rounding the
-		// baseline to a whole UI unit is only pixel-aligned at 100%; at 125%, for example, it lands on quarter pixels
-		// and linearly samples the otherwise native-resolution atlas. Snap the local cache offset to the same physical
-		// grid as the actor origin so their sum remains pixel-aligned at every UI/content scale.
-		val physicalScale = font.physicalPixelsPerUnit()
 		val cacheX = snapToPhysicalPixel(x, physicalScale)
 		val cacheY = snapToPhysicalPixel(y, physicalScale)
+		// At 1:1, centering a line on a half pixel blurs the entire row. Align the line
+		// origin without rounding individual advances or changing icon placement.
+		if ((font.data as? MetaFontData)?.nativeText == true) {
+			for (i in 0 until layout.runs.size) {
+				val run = layout.runs[i]
+				run.x = snapToPhysicalPixel(x + run.x, physicalScale) - cacheX
+				run.y = snapToPhysicalPixel(y + run.y, physicalScale) - cacheY
+			}
+		}
 		layoutHighlightBackgrounds(font, cacheX, cacheY)
 		bitmapFontCache.setText(layout, cacheX, cacheY)
 		if (fontScaleX != oldScaleX || fontScaleY != oldScaleY) font.data.setScale(oldScaleX, oldScaleY)
@@ -357,7 +368,8 @@ open class MetaLabel @JvmOverloads constructor(
 
 	private fun snapDrawPosition() {
 		if (stage == null) {
-			drawPosition.set(x.roundToInt().toFloat(), y.roundToInt().toFloat())
+			val ppu = font.physicalPixelsPerUnit()
+			drawPosition.set(snapToPhysicalPixel(x, ppu), snapToPhysicalPixel(y, ppu))
 			return
 		}
 		localToStageCoordinates(drawPosition.set(0f, 0f))
@@ -384,7 +396,7 @@ open class MetaLabel @JvmOverloads constructor(
 	override fun getPrefHeight(): Float {
 		fontTracker.refreshIfStale(this)
 		if (prefSizeInvalid) scaleAndComputePrefSize()
-		return prefSize.y - font.descent * fontScaleY * 2
+		return prefSize.y
 	}
 
 	/**

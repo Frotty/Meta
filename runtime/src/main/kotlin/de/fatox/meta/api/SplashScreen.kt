@@ -13,6 +13,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.graphics.font.FontInfo
+import de.fatox.meta.graphics.font.freeTypeParameters
 import de.fatox.meta.api.graphics.snapToPhysicalPixel
 import com.badlogic.gdx.graphics.glutils.HdpiUtils
 import com.badlogic.gdx.math.MathUtils
@@ -934,25 +935,17 @@ class SplashScreen private constructor(
 	}
 
 	private fun generateFont(generator: FreeTypeFontGenerator, logicalSize: Int, pixelScale: Float): BitmapFont {
-		val rasterScale = pixelScale * SPLASH_FONT_OVERSAMPLE
-		val parameter = FreeTypeFontGenerator.FreeTypeFontParameter().apply {
-			size = (logicalSize * rasterScale).roundToInt().coerceAtLeast(logicalSize)
-			minFilter = Texture.TextureFilter.Linear
-			magFilter = Texture.TextureFilter.Linear
-			hinting = FreeTypeFontGenerator.Hinting.Slight
-			kerning = true
-		}
+		val parameter = freeTypeParameters((logicalSize * pixelScale).roundToInt().coerceAtLeast(1))
+		// A quiet splash only renders this title. Keep its missing glyph and skip unused characters on resize.
+		if (presentation.style == SplashStyle.QUIET) parameter.characters = "\u0000" + presentation.title
 		return generator.generateFont(parameter).apply {
-			for (i in 0 until regions.size) {
-				regions[i].texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear)
-			}
-			data.setScale(1f / rasterScale)
+			data.setScale(1f / pixelScale)
 			setUseIntegerPositions(false)
 		}
 	}
 
 	private fun createText(font: BitmapFont, value: String, color: Color): SplashText {
-		val cache = BitmapFontCache(font, true)
+		val cache = font.newFontCache()
 		cache.color = color
 		val layout = cache.setText(value, 0f, 0f)
 		return SplashText(cache, layout.width, layout.height)
@@ -1068,7 +1061,6 @@ class SplashScreen private constructor(
 		const val QUIET_BAR_SPEED = 1.0f
 		const val BODY_FONT_SIZE = 15
 		const val DETAIL_FONT_SIZE = 12
-		const val SPLASH_FONT_OVERSAMPLE = 2f
 		const val MAX_SKIPPED_LOADING_FRAMES = 4
 		const val MINIMUM_PROGRESS_BUDGET_MS = 1
 	}

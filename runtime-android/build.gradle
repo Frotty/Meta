@@ -1,6 +1,7 @@
 // Included by an Android consumer. Keep AGP and the SDK out of the desktop build.
 plugins {
 	id 'org.jetbrains.kotlin.jvm'
+	id 'org.jetbrains.kotlin.plugin.serialization'
 	id 'java-library'
 }
 
@@ -20,6 +21,8 @@ kotlin {
 sourceSets.main.resources.srcDir('../runtime/src/main/resources')
 dependencies {
 	api "com.badlogicgames.gdx:gdx:$pins.gdxVersion"
+	api "org.jetbrains.kotlinx:kotlinx-serialization-core:$pins.serializationVersion"
+	implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:$pins.serializationVersion"
 	api "com.badlogicgames.gdx-controllers:gdx-controllers-core:$pins.gdxControllersVersion"
 	implementation "com.badlogicgames.gdx:gdx-freetype:$pins.gdxVersion"
 	implementation "org.apache.commons:commons-compress:$pins.commonsCompressVersion"

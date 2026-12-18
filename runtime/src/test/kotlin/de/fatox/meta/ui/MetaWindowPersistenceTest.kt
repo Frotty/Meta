@@ -15,6 +15,7 @@ import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.register
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.test.toastStage
+import de.fatox.meta.ui.tabs.MetaTab
 import de.fatox.meta.ui.windows.MetaDialog
 import de.fatox.meta.ui.windows.MetaWindow
 import org.junit.jupiter.api.AfterEach
@@ -32,6 +33,7 @@ import kotlin.test.assertTrue
 
 internal class MetaWindowPersistenceTest {
 	private class Level : ScreenAdapter()
+	private abstract class BagTab : MetaTab()
 	private class InventoryWindow : MetaWindow("Inventory")
 	private class Prompt : MetaDialog("Prompt", false) {
 		var failOnHide = false
@@ -180,6 +182,24 @@ internal class MetaWindowPersistenceTest {
 		assertEquals("current", current.child("inventory").readString())
 		assertTrue(legacy.child("inventory").exists())
 		assertFalse(current.child(legacy.name()).exists())
+	}
+
+	@Test
+	fun `explicit legacy IDs migrate even if the build already renamed every class`() {
+		root.child("old.Level").child("old.Inventory").writeString("{x:10}", false)
+		root.child("old.Bag").child("old.Inventory").writeString("{x:25}", false)
+		screens.register("level", "old.Level") { Level() }
+		screens.registerTab<BagTab>("bag", "old.Bag")
+		windows.registerSingleton("inventory", "old.Inventory") { InventoryWindow() }
+
+		val ui = MetaInject.inject<UIManager>()
+		ui.changeScreen(Level::class)
+		assertEquals(10f, ui.metaGet("inventory", MetaWindowData::class)!!.x)
+		ui.changeTab(BagTab::class)
+		assertEquals(25f, ui.metaGet("inventory", MetaWindowData::class)!!.x)
+		ui.metaSave("new-window", MetaWindowData(x = 75f))
+		assertTrue(root.child("bag").child("new-window").readString().contains("75"))
+		assertFailsWith<IllegalArgumentException> { screens.register("bag") { Level() } }
 	}
 
 	@Test

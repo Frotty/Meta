@@ -56,16 +56,23 @@ class DesktopWindowHandler : WindowHandler, Lwjgl3WindowListener {
 		focus()
 	}
 
-	override fun iconified(isIconified: Boolean) = Meta.instance.iconified(isIconified)
+	// GLFW can deliver focus and window events before ApplicationListener.create has run.
+	override fun iconified(isIconified: Boolean) {
+		Meta.instanceOrNull?.iconified(isIconified)
+	}
 
 	override fun maximized(isMaximized: Boolean) {
 		maximized = isMaximized
-		Meta.instance.maximized(isMaximized)
+		Meta.instanceOrNull?.maximized(isMaximized)
 	}
 
-	override fun focusLost() = Meta.instance.onFocusLost()
+	override fun focusLost() {
+		Meta.instanceOrNull?.onFocusLost()
+	}
 
-	override fun focusGained() = Meta.instance.onFocusGained()
+	override fun focusGained() {
+		Meta.instanceOrNull?.onFocusGained()
+	}
 
 	override fun closeRequested(): Boolean {
 		Gdx.app.exit()

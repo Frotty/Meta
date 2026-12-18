@@ -63,7 +63,7 @@ object MetaInputGlyphs {
 				MetaGlyphSet.STEAM_DECK -> "steamdeck"
 				else -> "xbox"
 			}
-			MetaInputGlyph(set, "${prefix}_${button.name.lowercase()}")
+			MetaInputGlyph(set, "${prefix}_${button.wireId.lowercase()}")
 		}
 	}
 

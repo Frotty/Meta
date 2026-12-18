@@ -138,7 +138,7 @@ class DesktopGraphicsHandler : GraphicsHandler {
 					gl.glFramebufferTexture2D(
 						GL20.GL_FRAMEBUFFER,
 						GL20.GL_STENCIL_ATTACHMENT,
-						GL20.GL_TEXTURE_2D,
+						GL32.GL_TEXTURE_2D_MULTISAMPLE,
 						texture,
 						0
 					)
@@ -196,22 +196,9 @@ class DesktopGraphicsHandler : GraphicsHandler {
 	}
 
 	private fun MultisampleFBO.checkValidBuilder() {
-		val runningGL30 = Gdx.graphics.isGL30Available
-		if (!runningGL30) {
-			if (bufferBuilder.hasPackedStencilDepthRenderBuffer) {
-				throw GdxRuntimeException("Packed Stencil/Render render buffers are not available on GLES 2.0")
-			}
-			if (bufferBuilder.textureAttachmentSpecs.size > 1) {
-				throw GdxRuntimeException("Multiple render targets not available on GLES 2.0")
-			}
-			for (index in 0 until bufferBuilder.textureAttachmentSpecs.size) {
-				val spec = bufferBuilder.textureAttachmentSpecs[index]
-				if (spec.isDepth) throw GdxRuntimeException("Depth texture FrameBuffer Attachment not available on GLES 2.0")
-				if (spec.isStencil) throw GdxRuntimeException("Stencil texture FrameBuffer Attachment not available on GLES 2.0")
-				if (spec.isFloat && !Gdx.graphics.supportsExtension("OES_texture_float")) {
-					throw GdxRuntimeException("Float texture FrameBuffer Attachment not available on GLES 2.0")
-				}
-			}
+		// Even a single color texture calls GL32 directly. Never enter LWJGL OpenGL on an ANGLE context.
+		if (!Gdx.graphics.isGL30Available || !Gdx.graphics.glVersion.isVersionEqualToOrHigher(3, 2)) {
+			throw GdxRuntimeException("MultisampleFBO requires desktop OpenGL 3.2 or newer. Use MetaDesktopGraphics.configureGL33.")
 		}
 	}
 

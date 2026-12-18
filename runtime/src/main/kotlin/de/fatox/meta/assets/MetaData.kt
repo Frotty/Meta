@@ -15,8 +15,10 @@ import de.fatox.meta.api.extensions.trace
 import de.fatox.meta.api.extensions.warn
 import de.fatox.meta.canonicalAppStorageName
 import de.fatox.meta.injection.MetaInject.Companion.inject
+import kotlinx.serialization.KSerializer
 import java.io.File
 import java.io.IOException
+import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
@@ -25,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ThreadLocalRandom
+import javax.crypto.SecretKey
 import kotlin.reflect.KClass
 
 private val log = MetaLoggerFactory.logger {}
@@ -38,15 +41,31 @@ private val log = MetaLoggerFactory.logger {}
  *
  * Prefer reusable [MetaDataKey] instances over the deprecated string-key overloads.
  */
-class MetaData(root: FileHandle? = null) {
+class MetaData private constructor(
+	root: FileHandle?,
+	allowLegacy: Boolean,
+	private val encryption: MetaDataEncryption?,
+) {
+	/** Existing game types retain the libGDX fallback until they register a serializer. */
+	@JvmOverloads
+	constructor(root: FileHandle? = null) : this(root, true, null)
+
+	private val formats = MetaDataFormats(allowLegacy)
+
+	/** Supply a generated serializer and a direct default factory at startup, before using this type. */
+	fun <T : Any> register(type: KClass<T>, serializer: KSerializer<T>, defaults: () -> T) {
+		formats.register(type, serializer, defaults)
+	}
+
 	internal class CacheObj<T : Any>(var obj: T, var created: Long)
 
 	/** A staging file and the channel that created it, kept together so the name is never resolved twice. */
 	private class Scratch(val file: File, val channel: FileChannel)
 
-	private val gameName: String = canonicalAppStorageName(inject("gameName"))
 	private val fileHandleCache = ObjectMap<String, FileHandle>()
 	private val jsonCache = ObjectMap<String, CacheObj<Any>>()
+	private var output = StringWriter()
+	private val comparison by lazy(LazyThreadSafetyMode.NONE) { ByteArray(DEFAULT_BUFFER_SIZE) }
 
 	/**
 	 * Keys whose most recent read failed, so their file holds data this process could not see.
@@ -58,11 +77,9 @@ class MetaData(root: FileHandle? = null) {
 	 */
 	private val unreadable = ObjectSet<String>()
 
-	private val json = Json().apply {
-		// Standard JSON rather than libGDX's "minimal" dialect, which omits quotes around names and is not valid
-		// JSON. Reading accepts both, so this only affects what is written from here on - and it makes a save file
-		// something a person or an ordinary tool can open when a player reports a problem.
-		setOutputType(JsonWriter.OutputType.json)
+	// Only unregistered consumer types on a compatibility store need reflective libGDX JSON.
+	private val json by lazy(LazyThreadSafetyMode.NONE) {
+		Json().apply { setOutputType(JsonWriter.OutputType.json) }
 	}
 
 	/**
@@ -75,7 +92,8 @@ class MetaData(root: FileHandle? = null) {
 	 * first save creating it is also what lets [createDirectories] see that it was new and force its parent entry -
 	 * creating it eagerly meant the very first save was the one whose path could not be made durable.
 	 */
-	val dataRoot: FileHandle = root ?: Gdx.files.external(".$gameName").child(GLOBAL_DATA_FOLDER_NAME)
+	val dataRoot: FileHandle = root ?: Gdx.files.external(".${canonicalAppStorageName(inject("gameName"))}")
+		.child(GLOBAL_DATA_FOLDER_NAME)
 
 	/**
 	 * Whether [dataRoot] is the one this class picked rather than one it was handed.
@@ -110,6 +128,26 @@ class MetaData(root: FileHandle? = null) {
 		save(key.name, obj, target)
 
 	/**
+	 * For settings autosaved from input and window callbacks. Returns false on an I/O failure or a
+	 * protected unreadable key. The next update can try again. Serialization errors still propagate.
+	 * Use [save] for explicit saves whose caller needs the I/O exception.
+	 */
+	fun <T : Any> trySave(key: MetaDataKey<T>, obj: T, target: FileHandle = dataRoot): Boolean {
+		val handle = getCachedHandle(key, target)
+		return try {
+			store(key.name, obj, target, handle)
+		} catch (failure: IOException) {
+			log.error("Could not save $handle", failure)
+			false
+		} catch (failure: GdxRuntimeException) {
+			// FileHandle wraps failures while comparing the previous file with the new bytes.
+			if (failure.cause !is IOException) throw failure
+			log.error("Could not save $handle", failure)
+			false
+		}
+	}
+
+	/**
 	 * Serializes [obj] and replaces the stored value, atomically.
 	 *
 	 * @return the [FileHandle] the value now lives in.
@@ -127,31 +165,71 @@ class MetaData(root: FileHandle? = null) {
 	)
 	fun <T : Any> save(key: String, obj: T, target: FileHandle = dataRoot): FileHandle {
 		val handle = getCachedHandle(key, target)
+		store(key, obj, target, handle)
+		return handle
+	}
 
-		if (unreadable.contains(cacheId(key, target))) {
+	private fun store(key: String, obj: Any, target: FileHandle, handle: FileHandle): Boolean {
+		val id = cacheId(key, target)
+		if (unreadable.contains(id)) {
 			// Whatever is in this file, it is not what is about to be written, and this process never managed to see
 			// it. Callers arrive here holding a default they were handed for exactly that reason, so writing is how
 			// the value gets destroyed. Refuse until a read of this key succeeds, which clears the mark.
 			log.error("Refusing to save $key: its stored value could not be read, and writing would replace it")
-			return handle
+			return false
 		}
 
-		val newBytes = json.toJson(obj).toByteArray()
+		val format = formats.find<Any>(obj::class)
+		val newBytes = format?.encode(obj) ?: encode(obj)
+		val protection = encryption
 
-		// Unchanged values are not rewritten: it saves a disk write, and leaving the modification time alone keeps
-		// every cache entry pointing at this file valid.
-		if (handle.exists() && handle.readBytes().contentEquals(newBytes)) {
+		// Authenticate the old value even on a write without a prior read. A lost key must never
+		// turn a save into a silent replacement of a recoverable encrypted record.
+		val unchanged = handle.exists() && if (protection == null) matches(handle, newBytes) else {
+			val schema = checkNotNull(format).serializer.descriptor.serialName
+			protection.open(key, schema, handle.readBytes()).contentEquals(newBytes)
+		}
+		if (unchanged) {
 			log.trace { "Unchanged, not rewriting: $key" }
 			// Still adopt the caller's instance. The bytes match, so this is the same value either way, and skipping
 			// it meant a later read handed back whichever object happened to be cached rather than the one saved.
-			jsonCache.put(cacheId(key, target), CacheObj(obj, handle.lastModified()))
-			return handle
+			if (protection == null) jsonCache.put(id, CacheObj(obj, handle.lastModified()))
+			return true
 		}
 
 		log.debug { "Saving $key (${obj::class.simpleName}) to $target" }
-		writeAtomically(handle, newBytes)
-		jsonCache.put(cacheId(key, target), CacheObj(obj, handle.lastModified()))
-		return handle
+		val stored = protection?.seal(key, checkNotNull(format).serializer.descriptor.serialName, newBytes) ?: newBytes
+		writeAtomically(handle, stored)
+		if (protection == null) jsonCache.put(id, CacheObj(obj, handle.lastModified()))
+		return true
+	}
+
+	private fun encode(obj: Any): ByteArray {
+		// Json closes the writer after each document. StringWriter permits reuse after close.
+		try {
+			json.toJson(obj, output)
+			return output.toString().toByteArray()
+		} finally {
+			// A one-off project export must not pin its entire buffer for the lifetime of the game.
+			if (output.buffer.capacity() > 256 * 1024) output = StringWriter()
+			else output.buffer.setLength(0)
+		}
+	}
+
+	private fun matches(handle: FileHandle, bytes: ByteArray): Boolean {
+		val chunk = comparison
+		handle.read().use { input ->
+			var offset = 0
+			while (offset < bytes.size) {
+				val n = input.read(chunk)
+				if (offset == 0 && n > 0) MetaDataEncryption.requirePlaintext(chunk)
+				if (n <= 0 || n > bytes.size - offset) return false
+				// The range overload of Arrays.equals is unavailable on older Android releases.
+				for (i in 0 until n) if (chunk[i] != bytes[offset + i]) return false
+				offset += n
+			}
+			return input.read() == -1
+		}
 	}
 
 	/**
@@ -468,6 +546,8 @@ class MetaData(root: FileHandle? = null) {
 		parent: FileHandle,
 		cached: Boolean,
 	): StoredValue<T> {
+		// Resolve before accessing a file. A missing registration is a programming error, never corruption.
+		val format = formats.find<T>(type)
 		val handle = getCachedHandle(key, parent)
 		val cacheId = cacheId(key, parent)
 		// Answered before the cache is consulted, not after: with no file there is no value, whatever the cache says.
@@ -479,11 +559,11 @@ class MetaData(root: FileHandle? = null) {
 			return StoredValue.Absent
 		}
 
-		if (cached) {
+		if (cached && encryption == null) {
 			jsonCache.get(cacheId)?.let { entry ->
 				// Both sides of this comparison are now the file's own modification time. Comparing it against a
 				// wall-clock reading taken when the entry was created made the answer depend on two different clocks.
-				if (entry.created == storedAt) {
+				if (entry.created == storedAt && type.java.isInstance(entry.obj)) {
 					log.trace { "Cache hit: $key" }
 					@Suppress("UNCHECKED_CAST")
 					return StoredValue.Present(entry.obj as T)
@@ -505,13 +585,34 @@ class MetaData(root: FileHandle? = null) {
 			return StoredValue.Unreadable(failure)
 		}
 
+		val plaintext = try {
+			if (encryption != null) {
+				encryption.open(key, checkNotNull(format).serializer.descriptor.serialName, bytes)
+			} else {
+				MetaDataEncryption.requirePlaintext(bytes)
+				bytes
+			}
+		} catch (failure: IOException) {
+			log.error("Could not open $key, preserving stored bytes", failure)
+			jsonCache.remove(cacheId)
+			unreadable.add(cacheId)
+			return StoredValue.Unreadable(failure)
+		}
+
 		return try {
-			val loaded = json.fromJson(type.java, String(bytes, Charsets.UTF_8))
-				?: throw IllegalStateException("Deserialized to null")
-			if (cached) jsonCache.put(cacheId, CacheObj(loaded, storedAt)) else jsonCache.remove(cacheId)
+			val text = String(plaintext, Charsets.UTF_8)
+			val loaded = if (format != null) format.decode(text, legacySyntax = encryption == null)
+			else json.fromJson(type.java, text) ?: throw IllegalStateException("Deserialized to null")
+			if (cached && encryption == null) jsonCache.put(cacheId, CacheObj(loaded, storedAt)) else jsonCache.remove(cacheId)
 			unreadable.remove(cacheId)
 			StoredValue.Present(loaded)
 		} catch (failure: RuntimeException) {
+			if (encryption != null) {
+				// An authenticated but newer schema must survive a rollback. Serializer errors may
+				// include plaintext in their messages, so keep the diagnostic free of payload data.
+				unreadable.add(cacheId)
+				return StoredValue.Unreadable(IOException("Unable to decode authenticated metadata"))
+			}
 			// The bytes were read and are not a value of this type: truncated by a kill during a save, damaged on
 			// disk, or written by a build whose class shape no longer matches.
 			val kept = quarantine(handle, storedAt)
@@ -571,9 +672,12 @@ class MetaData(root: FileHandle? = null) {
 		return if (file.renameTo(candidate)) FileHandle(candidate) else null
 	}
 
-	private fun <T : Any> newInstance(type: KClass<out T>): T =
+	private fun <T : Any> newInstance(type: KClass<out T>): T {
+		val format = formats.find<T>(type)
+		if (format != null) return format.defaults()
 		@Suppress("UNCHECKED_CAST")
-		(ClassReflection.newInstance(type.java) as T)
+		return ClassReflection.newInstance(type.java) as T
+	}
 
 	// ---- handles --------------------------------------------------------------------------------------------
 
@@ -623,6 +727,16 @@ class MetaData(root: FileHandle? = null) {
 		storedAt(getCachedHandle(name, fileHandle)) != null
 
 	companion object {
+		/** A store that refuses types without an explicit serializer and constructor. */
+		fun strict(root: FileHandle? = null): MetaData = MetaData(root, false, null)
+
+		/**
+		 * Use a dedicated directory and a stable, externally managed AES key. Authenticates every
+		 * read, rejects plaintext and never caches decoded objects. Back up the key separately.
+		 */
+		fun encrypted(root: FileHandle, secret: SecretKey): MetaData =
+			MetaData(root, false, MetaDataEncryption(secret))
+
 		const val GLOBAL_DATA_FOLDER_NAME: String = ".meta"
 
 		/** Suffix for a file set aside because it could not be read. Never loaded; kept for recovery. */

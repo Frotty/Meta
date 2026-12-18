@@ -4,13 +4,17 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.g2d.freetype.FreeType
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
+import de.fatox.meta.api.graphics.physicalPixelsPerUnit
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.test.MetaHeadlessUi
 import de.fatox.meta.ui.MetaSkin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -86,14 +90,18 @@ internal class MetaFontProviderFaceLoadingTest {
 		assertTrue(font.data.getGlyph('M') != null, "a prepared face produced no glyphs")
 	}
 
-	@Test
-	fun `text atlas preserves FreeType coverage on diagonals`() {
-		val glyph = provider.getFont(16, FontType.REGULAR).data.getGlyph('W')
+	@ParameterizedTest
+	@CsvSource("16, 1, 16", "20, 1, 20", "21, 1, 21", "16, 1.25, 20", "16, 1.5, 24", "24, 0.75, 18", "32, 1, 32")
+	fun `text atlas preserves FreeType coverage at the selected physical size`(size: Int, scale: Float, pixels: Int) {
+		MetaHeadlessUi.uiScale.value = scale
+		val font = provider.getFont(size, FontType.REGULAR)
+		assertEquals(scale, font.physicalPixelsPerUnit(), 0.0001f)
+		val glyph = font.data.getGlyph('W')
 		val atlas = MetaSkin.sharedPacker().pages[glyph.page].pixmap
 		val library = FreeType.initFreeType()
 		try {
 			val face = library.newFace(Gdx.files.classpath(FontInfo.DEFAULT_REGULAR_FONT_PATH), 0)
-			assertTrue(face.setPixelSizes(0, 32))
+			assertTrue(face.setPixelSizes(0, pixels))
 			assertTrue(face.loadChar('W'.code, FreeType.FT_LOAD_TARGET_LIGHT))
 			val outline = face.glyph.glyph
 			try {
@@ -102,6 +110,8 @@ internal class MetaFontProviderFaceLoadingTest {
 				try {
 					assertEquals(coverage.width, glyph.width)
 					assertEquals(coverage.height, glyph.height)
+					assertEquals(glyph.width.toFloat(), (glyph.u2 - glyph.u) * atlas.width, 0.001f)
+					assertEquals(glyph.height.toFloat(), (glyph.v - glyph.v2) * atlas.height, 0.001f)
 					for (y in 0 until glyph.height) {
 						for (x in 0 until glyph.width) {
 							val expectedAlpha = coverage.getPixel(x, y) and 0xff
@@ -118,6 +128,58 @@ internal class MetaFontProviderFaceLoadingTest {
 		} finally {
 			library.dispose()
 		}
+	}
+
+	@Test
+	fun `a static splash title owns native pages that survive generator disposal`() {
+		val generator = FreeTypeFontGenerator(Gdx.files.classpath(FontInfo.DEFAULT_BOLD_FONT_PATH))
+		val font = try {
+			val params = freeTypeParameters(72).apply {
+				characters = "\u0000Welcome"
+			}
+			generator.generateFont(params)
+		} finally {
+			generator.dispose()
+		}
+		try {
+			assertTrue(font.ownsTexture())
+			val w = font.data.getGlyph('W')
+			assertEquals('W'.code, w.id)
+			assertEquals(w.width.toFloat(), (w.u2 - w.u) * font.regions[w.page].texture.width, 0.001f)
+			assertTrue(font.data.getGlyph('Z') == null)
+		} finally {
+			font.dispose()
+		}
+	}
+
+	@Test
+	fun `incremental text uses the same native atlas after other sizes have been drawn`() {
+		val large = provider.getFont(32, FontType.REGULAR)
+		val a = large.data.getGlyph('A')
+		provider.getFont(16, FontType.REGULAR)
+		val accent = large.data.getGlyph('é')
+		assertEquals('é'.code, accent.id)
+		val region = large.regions[accent.page]
+		assertEquals(accent.width.toFloat(), (accent.u2 - accent.u) * region.texture.width, 0.001f)
+		assertEquals(accent.height.toFloat(), (accent.v - accent.v2) * region.texture.height, 0.001f)
+		assertTrue(large.data.getGlyph('é') === accent)
+		assertTrue(large.data.getGlyph('A') === a)
+	}
+
+	@Test
+	fun `text follows display density while icon rendering stays supersampled`() {
+		for (type in FontType.entries) {
+			val expected = if (type == FontType.ICON) 0.5f else 1f
+			val font = provider.getFont(16, type)
+			assertEquals(expected, font.scaleX)
+			assertEquals(1f, font.physicalPixelsPerUnit())
+		}
+		MetaHeadlessUi.uiScale.value = 2f
+		val large = provider.getFont(16, FontType.REGULAR)
+		assertEquals(0.5f, large.scaleX)
+		assertEquals(2f, large.physicalPixelsPerUnit())
+		MetaHeadlessUi.uiScale.value = 1f
+		assertEquals(1f, provider.getFont(16, FontType.REGULAR).scaleX)
 	}
 
 	@Test

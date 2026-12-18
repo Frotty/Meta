@@ -1,5 +1,3 @@
-#version 300 es
-precision mediump float;
 
 #define PI 3.14159
 #define TWO_PI 6.28318

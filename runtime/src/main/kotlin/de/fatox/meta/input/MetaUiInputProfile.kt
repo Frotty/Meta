@@ -6,6 +6,8 @@ package de.fatox.meta.input
  * Keep this class simple and mutable: libGDX Json can round-trip it without custom serializers, and games can store it
  * inside their own settings data if they do not want to use MetaData directly.
  */
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.input-profile")
 class MetaUiInputProfile {
 	var version = VERSION
 	var horizontalAxis = 0
@@ -21,32 +23,32 @@ class MetaUiInputProfile {
 	}
 }
 
-class MetaUiKeyboardBindingProfile {
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.keyboard-binding")
+class MetaUiKeyboardBindingProfile() {
 	var action: String = ""
 	var keycodes: IntArray = IntArray(0)
 
-	constructor()
-
-	constructor(action: MetaUiAction, keycodes: IntArray) {
-		this.action = action.name
+	constructor(action: MetaUiAction, keycodes: IntArray) : this() {
+		this.action = action.wireId
 		this.keycodes = keycodes.copyOf()
 	}
 }
 
-class MetaUiControllerBindingProfile {
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.controller-binding")
+class MetaUiControllerBindingProfile() {
 	var action: String = ""
 	var semanticButtons: Array<String> = emptyArray()
 	var rawButtonCodes: IntArray = IntArray(0)
 
-	constructor()
-
-	constructor(action: MetaUiAction, bindings: List<MetaControllerButtonBinding>) {
-		this.action = action.name
+	constructor(action: MetaUiAction, bindings: List<MetaControllerButtonBinding>) : this() {
+		this.action = action.wireId
 		val semanticButtons = ArrayList<String>(bindings.size)
 		val rawButtonCodes = ArrayList<Int>(bindings.size)
 		for (i in bindings.indices) {
 			val binding = bindings[i]
-			binding.semanticButton?.let { semanticButtons.add(it.name) }
+			binding.semanticButton?.let { semanticButtons.add(it.wireId) }
 			binding.rawButtonCode?.let { rawButtonCodes.add(it) }
 		}
 		this.semanticButtons = semanticButtons.toTypedArray()

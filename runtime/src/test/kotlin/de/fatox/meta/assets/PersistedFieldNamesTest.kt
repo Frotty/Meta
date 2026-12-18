@@ -12,19 +12,8 @@ import java.lang.reflect.Modifier
 import kotlin.test.assertTrue
 
 /**
- * Pins the field names of everything Meta persists.
- *
- * libGDX `Json` writes a field under its own name, so renaming one is a silent data migration: the old value stops
- * being found, the object gets the default, and the next save writes that over the player's setting. Nothing about
- * that is visible at the rename - it compiles, the tests that use the class pass, and the loss only shows up on
- * someone's machine that has an older save.
- *
- * `AGENTS.md` has asked for persisted keys to be preserved for a long time; this is that rule with teeth. Adding a
- * field is fine and needs no change here - a new name simply is not pinned yet. Renaming or removing one fails, and
- * the fix is a deliberate decision about existing saves, which is exactly the conversation the failure should start.
- *
- * The same mechanism catches an obfuscator renaming fields, which is the trap waiting for anyone who turns on R8:
- * shrinking a reflection-serialised class resets every save in the field.
+ * Generated serializers define the keys written by MetaData. Games may also embed these models
+ * in libGDX Json settings, so keep checking the original JVM field names for those callers.
  */
 class PersistedFieldNamesTest {
 	@Test
@@ -52,16 +41,20 @@ class PersistedFieldNamesTest {
 			MetaUiControllerBindingProfile::class.java to listOf("action", "semanticButtons", "rawButtonCodes"),
 		)
 
+		val formats = MetaDataFormats(allowLegacy = false)
 		val missing = ArrayList<String>()
 		for (index in pinned.indices) {
 			val (type, names) = pinned[index]
+			val descriptor = checkNotNull(formats.find(type.kotlin)).serializer.descriptor
+			val keys = (0 until descriptor.elementsCount).map(descriptor::getElementName)
 			val declared = type.declaredFields
 				.filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
 				.map { it.name }
 				.toSet()
 			for (nameIndex in names.indices) {
 				val name = names[nameIndex]
-				if (name !in declared) missing.add("${type.simpleName}.$name")
+				if (name !in keys) missing.add("generated ${type.simpleName}.$name")
+				if (name !in declared) missing.add("legacy ${type.simpleName}.$name")
 			}
 		}
 

@@ -1,5 +1,3 @@
-#version 300 es
-precision mediump float;
 
 // Textures
 uniform sampler2D s_diffuseTex;

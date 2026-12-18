@@ -14,7 +14,8 @@ import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.drawPixelSnapped
 import de.fatox.meta.api.graphics.physicalPixelsPerUnit
-import de.fatox.meta.api.graphics.snapToPhysicalPixel
+import de.fatox.meta.api.graphics.snapTextX
+import de.fatox.meta.api.graphics.snapTextY
 import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.reactive.Signal
 import de.fatox.meta.reactive.batch
@@ -154,6 +155,13 @@ open class MetaTextArea @JvmOverloads constructor(
 		drawPixelSnapped(batch, parentAlpha, style.font.physicalPixelsPerUnit()) { b, a -> super.draw(b, a) }
 	}
 
+	override fun drawText(batch: Batch, font: BitmapFont, x: Float, y: Float) {
+		val density = font.physicalPixelsPerUnit()
+		// TextArea centers its first line inside the line height, then steps whole font lines.
+		val offset = (textHeight - font.lineHeight) * 0.5f
+		super.drawText(batch, font, batch.snapTextX(x, density), batch.snapTextY(y + offset, density) - offset)
+	}
+
 	override fun drawMessageText(batch: Batch, font: BitmapFont, x: Float, y: Float, maxWidth: Float) {
 		val message = messageText
 		if (message.isNullOrEmpty()) return
@@ -163,8 +171,8 @@ open class MetaTextArea @JvmOverloads constructor(
 		font.draw(
 			batch,
 			placeholderLayout,
-			snapToPhysicalPixel(x, pixelsPerUnit),
-			snapToPhysicalPixel(y, pixelsPerUnit),
+			batch.snapTextX(x, pixelsPerUnit),
+			batch.snapTextY(y, pixelsPerUnit),
 		)
 	}
 

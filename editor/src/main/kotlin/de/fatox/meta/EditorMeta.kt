@@ -17,6 +17,9 @@ import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.modules.MetaEditorModule
 import de.fatox.meta.modules.MetaUIModule
 import de.fatox.meta.screens.MetaEditorScreen
+import de.fatox.meta.ui.tabs.ProjectHomeTab
+import de.fatox.meta.ui.tabs.SceneTab
+import de.fatox.meta.ui.tabs.WelcomeTab
 import de.fatox.meta.ui.dialogs.OpenProjectDialog
 import de.fatox.meta.ui.dialogs.ProjectWizardDialog
 import de.fatox.meta.ui.dialogs.SceneWizardDialog
@@ -81,7 +84,10 @@ class EditorMeta(
 	}
 
 	override fun ScreenConfig.screens() {
-		register { MetaEditorScreen() }
+		register("editor") { MetaEditorScreen() }
+		registerTab<WelcomeTab>("welcome")
+		registerTab<ProjectHomeTab>("project-home")
+		registerTab<SceneTab>("scene")
 	}
 
 }

@@ -65,7 +65,7 @@ object MetaAudioVideoState {
 		// Finish this save before subscribers can make and persist a newer change.
 		batch {
 			state.value = next.copy()
-			if (persist) inject<MetaData>().save(audioVideoDataKey, next)
+			if (persist) inject<MetaData>().trySave(audioVideoDataKey, next)
 		}
 	}
 
@@ -146,6 +146,8 @@ object MetaDisplayTransition {
 }
 
 
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.display-mode")
 data class MetaDisplayMode(
 	val width: Int = 0,
 	val height: Int = 0,
@@ -279,6 +281,8 @@ private fun requestedDisplayMode(requested: MetaDisplayMode): Graphics.DisplayMo
 	return current
 }
 
+@kotlinx.serialization.Serializable
+@kotlinx.serialization.SerialName("meta.audio-video")
 data class MetaAudioVideoData(
 	var profile: String = "default",
 	var hd: Boolean = true,

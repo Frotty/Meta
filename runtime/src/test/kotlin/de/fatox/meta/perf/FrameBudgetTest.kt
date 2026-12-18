@@ -10,7 +10,9 @@ import de.fatox.meta.ui.MetaSkin
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.MetaType
 import de.fatox.meta.ui.components.MetaCheckBox
+import de.fatox.meta.ui.components.MetaColorRampSlider
 import de.fatox.meta.ui.components.MetaLabel
+import de.fatox.meta.ui.components.MetaSegmentedMeter
 import de.fatox.meta.ui.components.MetaTextButton
 import de.fatox.meta.ui.components.MetaTextField
 import de.fatox.meta.ui.metaFlexColumn
@@ -69,6 +71,56 @@ class FrameBudgetTest {
 		// Draw once before measuring: the first frame rasterizes glyphs into the font atlas, which is startup cost
 		// rather than steady state, and counting it would measure the wrong thing.
 		repeat(WARM_FRAMES) { stage.draw() }
+	}
+
+	@Test
+	fun `animating a HUD row allocates nothing and shares one batch`() {
+		assumeTrue(AllocationProbe.isSupported)
+		val stage = toastStage()
+		val meters = Array(8) { i ->
+			MetaSegmentedMeter().apply {
+				setBounds(0f, i * 24f, 220f, 16f)
+				stage.addActor(this)
+			}
+		}
+		var rising = false
+		fun frame() {
+			rising = !rising
+			for (i in meters.indices) meters[i].fraction = if (rising) 1f else i * 0.1f
+			stage.act(FRAME)
+			stage.draw()
+		}
+		repeat(WARM_FRAMES) { frame() }
+		val counts = GlCallRecorder.record { frame() }
+		assertTrue(counts.drawCalls == 1) { counts.toString() }
+		NoOpGL20.install()
+		try {
+			val bytes = AllocationProbe.measure(ALLOC_WARMUP, ALLOC_ITERATIONS) { frame(); frame() }
+			assertTrue(bytes == 0L) { "HUD allocated $bytes bytes for a loss and refill" }
+		} finally {
+			NoOpGL20.uninstall()
+		}
+	}
+
+	@Test
+	fun `live color ramps stay in the UI batch without allocation`() {
+		val stage = toastStage()
+		repeat(4) { row ->
+			stage.addActor(MetaColorRampSlider(0f, 1f, 0.01f, checkerboard = row == 3) { fraction, out ->
+				out.set(fraction, 0f, 1f - fraction, if (row == 3) fraction else 1f)
+			}.apply { setBounds(10f, 10f + row * 40f, 300f, 36f) })
+		}
+		stage.act(FRAME)
+		repeat(WARM_FRAMES) { stage.draw() }
+		val counts = GlCallRecorder.record { stage.draw() }
+		NoOpGL20.install()
+		try {
+			val bytes = AllocationProbe.measure(ALLOC_WARMUP, ALLOC_ITERATIONS) { stage.draw() }
+			assertTrue(bytes <= 0) { "Ramp draw allocated $bytes bytes per frame" }
+			assertTrue(counts.drawCalls == 1 && counts.shaderSwitches <= 2) { counts.toString() }
+		} finally {
+			NoOpGL20.uninstall()
+		}
 	}
 
 	@Test
