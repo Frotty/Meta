@@ -1,5 +1,6 @@
 package de.fatox.meta.entity
 
+import java.util.BitSet
 import kotlin.math.floor
 
 /** Which two of the three position columns the index divides the world along. */
@@ -105,6 +106,11 @@ class MetaSpatialIndex(
 	 */
 	@PublishedApi internal var visitBuffer = IntArray(0)
 	@PublishedApi internal var visitTop = 0
+
+	// Each slot belongs to exactly one cell. Collect one bit per matching slot, keeping a second
+	// level of bits so a sparse query can skip 4096 absent slots at a time.
+	private var matches = LongArray(0)
+	private var occupiedWords = BitSet(0)
 
 	/** How many slots the index currently holds. */
 	var size: Int = 0
@@ -225,11 +231,11 @@ class MetaSpatialIndex(
 	}
 
 	/**
-	 * Collects the slots in bounds onto the visit stack and sorts them, returning where this query's slice starts.
+	 * Collects the slots in bounds onto the visit stack in ascending order, returning where this query's slice starts.
 	 *
 	 * Public only because [forEachInBounds] is inline; call that instead.
 	 *
-	 * ### Why the sort is not optional
+	 * ### Why the ordering matters
 	 *
 	 * Cell membership is an intrusive chain and [link] pushes at the head, so the sequence a walk produces encodes
 	 * the *order entities were filed*, not where they are now. Two indices holding identical entities at identical
@@ -238,9 +244,8 @@ class MetaSpatialIndex(
 	 * as a different sprite winning an overlap, as an accumulation that does not reproduce. Nothing throws.
 	 *
 	 * Keeping the chains sorted instead would push the cost onto [link], which runs on every entity that crosses a
-	 * cell boundary and is the operation this whole design exists to keep at four array writes. Sorting here
-	 * charges the query, whose result set is small by construction - that is what the index is for - and the walk
-	 * order it produces is a pure function of which slots are in bounds.
+	 * cell boundary. Enumerating the set bits instead gives the same order without the temporary arrays that
+	 * the JVM's primitive sort can allocate for partially ordered results.
 	 *
 	 * ### The stack
 	 *
@@ -281,15 +286,27 @@ class MetaSpatialIndex(
 					// The bucket may hold entities from an unrelated cell that hashed the same way; reject those
 					// rather than handing back a false positive the caller cannot recognise.
 					if (cellXOf(slot) == x && cellYOf(slot) == y) {
-						if (visitTop == visitBuffer.size) growVisitBuffer()
-						visitBuffer[visitTop++] = slot
+						val word = slot ushr 6
+						if (matches[word] == 0L) occupiedWords.set(word)
+						matches[word] = matches[word] or (1L shl (slot and 63))
 					}
 					slot = nextOf(slot)
 				}
 			}
 		}
-		// Primitive sort: no boxing, no comparator, and no allocation.
-		java.util.Arrays.sort(visitBuffer, start, visitTop)
+		// Drain all scratch bits before the first callback, so nested queries share only the visit stack.
+		var word = occupiedWords.nextSetBit(0)
+		while (word >= 0) {
+			var bits = matches[word]
+			matches[word] = 0L
+			while (bits != 0L) {
+				if (visitTop == visitBuffer.size) growVisitBuffer()
+				visitBuffer[visitTop++] = (word shl 6) + bits.countTrailingZeroBits()
+				bits = bits and (bits - 1)
+			}
+			word = occupiedWords.nextSetBit(word + 1)
+		}
+		occupiedWords.clear()
 		return start
 	}
 
@@ -402,6 +419,8 @@ class MetaSpatialIndex(
 		cellY = cellY.copyOf(grown)
 		bucketOfSlot = bucketOfSlot.copyOf(grown)
 		filed = filed.copyOf(grown)
+		matches = LongArray(((grown - 1) ushr 6) + 1)
+		occupiedWords = BitSet(matches.size)
 	}
 
 	companion object {
