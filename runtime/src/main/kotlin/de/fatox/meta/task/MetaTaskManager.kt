@@ -16,7 +16,8 @@ class MetaTaskManager {
 	val canRedo: ReactiveValue<Boolean>
 		field: BooleanSignal = booleanSignal(false)
 
-	fun runTask(metaTask: MetaTask) {
+	// Effects observing a task's model writes must see the matching history, even if a view throws.
+	fun runTask(metaTask: MetaTask) = batch {
 		metaTask.run()
 		if (currentIndex < taskHistoryStack.size - 1) {
 			taskHistoryStack.setSize(currentIndex + 1)
@@ -26,7 +27,7 @@ class MetaTaskManager {
 		updateAvailability()
 	}
 
-	fun undoLastTask() {
+	fun undoLastTask() = batch {
 		if (taskHistoryStack.size > 0 && currentIndex >= 0) {
 			taskHistoryStack[currentIndex].undo()
 			currentIndex--
@@ -34,7 +35,7 @@ class MetaTaskManager {
 		}
 	}
 
-	fun redoNextTask() {
+	fun redoNextTask() = batch {
 		if (currentIndex < taskHistoryStack.size - 1) {
 			val nextIndex = currentIndex + 1
 			taskHistoryStack[nextIndex].run()
@@ -43,16 +44,14 @@ class MetaTaskManager {
 		}
 	}
 
-	fun reset() {
+	fun reset() = batch {
 		taskHistoryStack.clear()
 		currentIndex = -1
 		updateAvailability()
 	}
 
 	private fun updateAvailability() {
-		batch {
-			canUndo.booleanValue = currentIndex >= 0
-			canRedo.booleanValue = currentIndex < taskHistoryStack.size - 1
-		}
+		canUndo.booleanValue = currentIndex >= 0
+		canRedo.booleanValue = currentIndex < taskHistoryStack.size - 1
 	}
 }
