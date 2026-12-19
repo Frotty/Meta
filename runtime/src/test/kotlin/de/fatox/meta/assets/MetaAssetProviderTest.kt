@@ -1,5 +1,7 @@
 package de.fatox.meta.assets
 
+import com.badlogic.gdx.Files.FileType
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.assets.loaders.AsynchronousAssetLoader
 import com.badlogic.gdx.assets.loaders.FileHandleResolver
 import com.badlogic.gdx.assets.loaders.SynchronousAssetLoader
@@ -388,6 +390,56 @@ class MetaAssetProviderTest {
 		provider.getResource("meta-icon-error.png", Pixmap::class.java)
 		assertEquals(1f, provider.progress)
 		provider.dispose()
+	}
+
+	@Test
+	fun `queued raw images keep their external source with or without an internal namesake`(@TempDir directory: File) {
+		val original = Gdx.files
+		val internal = FileHandle(directory.resolve("internal"))
+		val external = directory.resolve("external")
+		Gdx.files = object : com.badlogic.gdx.Files by original {
+			override fun getExternalStoragePath(): String = external.absolutePath
+			override fun external(path: String): FileHandle = object : FileHandle(path, FileType.External) {}
+			override fun internal(path: String): FileHandle = internal.child(path)
+		}
+		val image = Pixmap(1, 1, Pixmap.Format.RGBA8888)
+		try {
+			val folder = Gdx.files.external("textures42")
+			val file = folder.child("flower.png")
+			val red = 0xff0000ff.toInt()
+			image.drawPixel(0, 0, red)
+			PixmapIO.writePNG(file, image)
+			for (shadow in listOf(false, true)) {
+				if (shadow) {
+					image.drawPixel(0, 0, 0x00ff00ff)
+					PixmapIO.writePNG(internal.child(file.path()), image)
+				}
+				val provider = MetaAssetProvider()
+				try {
+					assertTrue(provider.loadRawAssetsFromFolder(folder))
+					assertEquals(file, provider.getResource("flower.png", FileHandle::class.java))
+					provider.load("flower.png", Pixmap::class.java)
+					var attempts = 0
+					while (!provider.update(UPDATE_BUDGET_MS) && attempts++ < MAX_UPDATE_ATTEMPTS) Thread.sleep(1)
+					assertTrue(provider.isLoaded("flower.png", Pixmap::class.java))
+					assertEquals(red, provider.getResource("flower.png", Pixmap::class.java).getPixel(0, 0))
+				} finally {
+					provider.dispose()
+				}
+			}
+			// A second, explicitly indexed source using the first file's manager key is ambiguous.
+			val provider = MetaAssetProvider()
+			try {
+				assertTrue(provider.loadRawAssetsFromFolder(folder))
+				assertFailsWith<GdxRuntimeException> { provider.loadRawAssetsFromFolder(internal) }
+				assertEquals(file, provider.getResource(file.path(), FileHandle::class.java))
+			} finally {
+				provider.dispose()
+			}
+		} finally {
+			image.dispose()
+			Gdx.files = original
+		}
 	}
 
 	@Test

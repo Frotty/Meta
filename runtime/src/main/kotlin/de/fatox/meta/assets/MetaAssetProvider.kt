@@ -206,6 +206,7 @@ class MetaAssetProvider : AssetProvider {
 		if (!folder.isDirectory) return false
 		val rootPath = folder.path()
 		val rootPrefix = "$rootPath/"
+		val indexSourcePaths = assetPathKey(rootPath).isNotEmpty()
 		val files = ObjectMap<String, FileHandle>()
 		fun loadFolderRecursively(currentFolder: FileHandle) {
 			val children = currentFolder.list()
@@ -214,8 +215,11 @@ class MetaAssetProvider : AssetProvider {
 				if (child.isDirectory) {
 					loadFolderRecursively(child)
 				} else {
-					// Store one portable lookup key; keep the actual source path on the handle.
-					stageFile(child.path().removePrefix(rootPrefix), child, rootPath, files)
+					val sourcePath = child.path()
+					stageFile(sourcePath.removePrefix(rootPrefix), child, rootPath, files)
+					// AssetManager.load drops the descriptor's handle and resolves its path later.
+					// Validate both names together so a source path cannot shadow another indexed asset.
+					if (indexSourcePaths) stageFile(sourcePath, child, rootPath, files)
 				}
 			}
 		}
@@ -496,10 +500,11 @@ class MetaAssetProvider : AssetProvider {
 	}
 
 	private fun checkCollision(assetPath: String, file: FileHandle, origin: String, existing: FileHandle?, existingOrigin: String?) {
-		if (existing != null && (existing.path() != file.path() || existingOrigin != origin)) {
+		if (existing != null && (existing != file || existingOrigin != origin)) {
 			throw GdxRuntimeException(
 				"Case-insensitive asset path collision for '$assetPath': '" +
-					existing.path() + "' from '" + existingOrigin + "' and '" + file.path() + "' from '" + origin + "'",
+					"${existing.path()}' from '$existingOrigin' (${existing.type()}) and " +
+					"'${file.path()}' from '$origin' (${file.type()})",
 			)
 		}
 	}

@@ -331,12 +331,49 @@ and consume `breakpoint`, `matches(query)`, or `resolve(responsiveValue)` throug
 
 ## Develop and verify
 
-Run the same compile and test gates as CI:
+Run the same compile and test gates as CI. The standalone Android consumer checks the Java 17 runtime
+sources without an Android SDK. CI compiles both smoke fixtures and leaves execution to equipped hosts.
 
 ```powershell
 .\gradlew.bat verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin
-.\gradlew.bat :runtime:test :editor:test
+.\gradlew.bat :runtime:metadataSmokeClasses :editor-desktop:graphicsSmokeClasses
+.\gradlew.bat -p ci/android-consumer :runtime-android:compileKotlin
+.\gradlew.bat :runtime:test :editor:test :runtime:reactiveCoverage
 .\gradlew.bat :runtime:perfCheck
+```
+
+The reactive coverage check runs the package tests with JaCoCo in a separate JVM. It requires every
+executable line in `de.fatox.meta.reactive` and at least 98% of branches. Open
+`runtime/build/reports/jacoco/reactiveCoverageReport/html/index.html` to see uncovered paths.
+Normal tests and allocation budgets run without probes. The fuzzers and their assertions live in
+the test source set. The runtime JAR contains no coverage instrumentation.
+
+Three defensive checks remain in the coverage totals. A recursive read fails before subscribing
+to itself, each live dependency has a matching observer to remove, and disposal removes queued
+effects before the next flush can reach them.
+
+Six deterministic fuzz tests share a seed range. The regular suite uses 256 seeds. Jenkins runs
+the coverage suite with 4,096 seeds. Each seed exercises the following scenarios.
+
+| Test | Steps | What it checks |
+| --- | ---: | --- |
+| Graph | 250 | Reads, subscription deliveries and retained observers against an eager model |
+| Feedback | 24 | Reentrant writes, self-corrections, failed relays, cycle limits and recovery on the same graph |
+| Cycle | 35 | Dynamic dependencies forming and breaking cycles with attached and dormant readers |
+| Failure | 32 | Shared computed failures, fallbacks, error ordering and unrelated updates |
+| Disposal | 32 | Closing or replacing owners mid-update, canceling queued peers and releasing each resource once |
+| Interaction | 12 | Feedback, dependency cycles, exceptions and disposal in the same graph, followed by recovery after each flush |
+
+Each interaction step drives several edits from inside callbacks. The first step of every seed
+closes a dependency cycle, disposes a reader whose cleanup writes and throws, rejects an input
+and trips the feedback limit. The surviving reader must handle the next update on the same graph.
+
+Failures identify the seed and step. The first command runs the CI range. The second replays
+one seed across all six tests. Replace `123` with the reported seed.
+
+```powershell
+.\gradlew.bat :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096
+.\gradlew.bat :runtime:reactiveTest --tests "*Reactive*FuzzTest" -PreactiveFuzzStart=123 -PreactiveFuzzSeeds=1
 ```
 
 To inspect the current window chrome, docking, and controls, launch the playground:

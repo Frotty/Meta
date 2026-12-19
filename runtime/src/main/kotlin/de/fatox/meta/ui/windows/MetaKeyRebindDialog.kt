@@ -104,8 +104,12 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 		// Before the grab, so a dialog reused for a second binding cannot be read as still holding the first.
 		capturedSignal.value = null
 		super.show()
-		// The manager may have reset the grab before re-showing this still-attached dialog.
-		if (metaInput.exclusiveProcessor !== rebindProcessor) metaInput.pushExclusiveProcessor(rebindProcessor)
+	}
+
+	override fun focusDialog() {
+		super.focusDialog()
+		if (stage == null || metaInput.exclusiveProcessor === rebindProcessor) return
+		metaInput.pushExclusiveProcessor(rebindProcessor)
 		// Unconditional: see buttonTarget. Both modes need the pad captured; they differ in what they do with it.
 		val player = controllerPlayer
 		if (player == null) {
@@ -120,7 +124,9 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 	 * closed. Popped by owner rather than peek-and-pop-top, so a grab nested on top of ours does not bury and leak our
 	 * processor.
 	 */
-	override fun onHidden() {
+	override fun onHidden() = suspendModalInput()
+
+	internal override fun suspendModalInput() {
 		metaInput.popExclusiveProcessor(rebindProcessor)
 		val player = controllerPlayer
 		if (player == null) {

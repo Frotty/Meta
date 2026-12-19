@@ -3,7 +3,6 @@ package de.fatox.meta.input
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputProcessor
-import com.badlogic.gdx.controllers.Controllers
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.IntMap
 import com.badlogic.gdx.utils.IntSet
@@ -57,8 +56,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 	init {
 		Gdx.input.inputProcessor = this
-		MetaControllerListener.metaInput = this
-		Controllers.addListener(MetaControllerListener)
+		MetaControllerListener.install(this)
 	}
 
 	override fun changeScreen() {

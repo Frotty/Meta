@@ -100,6 +100,8 @@ class UiControlHelper @JvmOverloads constructor(
 	private var focusedRoot: Group? = null
 	private var modalRoot: Group? = null
 	private var beforeModal: ModalFocus? = null
+	private var dialogCursorOwners = 0
+	private var cursorCaughtBeforeDialogs = false
 	private var transientControls: TransientControls? = null
 	private var transientBackKey = -1
 	private var transientBackFromController = false
@@ -237,6 +239,17 @@ class UiControlHelper @JvmOverloads constructor(
 		val control = firstNavigable(row)
 		if (control != null) selectedActor = control
 		else if (!canFocus(selectedActor)) selectedActor = emptySelection
+	}
+
+	// A covered dialog can detach before the one above it. Only the first dialog knows
+	// whether gameplay had captured the pointer and only the last one may restore it.
+	internal fun acquireDialogCursor() {
+		if (dialogCursorOwners == 0) cursorCaughtBeforeDialogs = Gdx.input.isCursorCatched
+		dialogCursorOwners++
+	}
+
+	internal fun releaseDialogCursor() {
+		if (--dialogCursorOwners == 0) Gdx.input.isCursorCatched = cursorCaughtBeforeDialogs
 	}
 
 	/** The top backdrop dialog owns navigation even if code behind it requests focus. */

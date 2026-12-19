@@ -37,11 +37,18 @@ pipeline {
         }
         stage('Compile and validate') {
             steps {
-                sh 'gradle verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin --no-daemon --stacktrace'
+                sh '''
+                    gradle verifyKotlinIterationSafety verifyNoDuplicateClasses \\
+                        :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin \\
+                        :runtime:metadataSmokeClasses :editor-desktop:graphicsSmokeClasses --no-daemon --stacktrace
+                '''
             }
         }
+        stage('Android runtime compile') {
+            steps { sh 'gradle -p ci/android-consumer :runtime-android:compileKotlin --no-daemon --stacktrace' }
+        }
         stage('Tests') {
-            steps { sh 'gradle :runtime:test :editor:test --no-daemon --stacktrace' }
+            steps { sh 'gradle :runtime:test :editor:test :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096 --no-daemon --stacktrace' }
         }
         stage('Frame budgets') {
             steps { sh 'gradle :runtime:perfCheck --no-daemon --stacktrace' }
@@ -68,10 +75,10 @@ pipeline {
     }
     post {
         always {
-            junit allowEmptyResults: true, testResults: '**/build/test-results/test/*.xml'
+            junit allowEmptyResults: true, testResults: '**/build/test-results/test/*.xml,**/build/test-results/perfCheck/*.xml'
         }
         failure {
-            archiveArtifacts allowEmptyArchive: true, artifacts: '**/build/reports/tests/**'
+            archiveArtifacts allowEmptyArchive: true, artifacts: '**/build/reports/tests/**,runtime/build/reports/jacoco/**'
         }
         cleanup {
             sh '''

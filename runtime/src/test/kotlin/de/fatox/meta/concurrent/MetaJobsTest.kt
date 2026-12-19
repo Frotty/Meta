@@ -24,6 +24,50 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class MetaJobsTest {
 	@Test
+	fun `late worker progress and undrained results stay out of the replacement session`() {
+		val deliveries = AtomicInteger()
+		val queued = MetaJobs.io(work = { 1 }) { deliveries.addAndGet(it) }
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		while (MetaJobs.pendingCompletions == 0 && System.nanoTime() < deadline) Thread.sleep(1)
+		assertTrue(MetaJobs.pendingCompletions > 0)
+
+		val started = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val posted = CountDownLatch(1)
+		val lateChild = AtomicReference<MetaJob>()
+		val running = MetaJobs.compute(work = {
+			started.countDown()
+			// Model a decoder that keeps working after the executor interrupts it.
+			while (release.count > 0) {
+				try {
+					check(release.await(5, TimeUnit.SECONDS))
+				} catch (_: InterruptedException) {
+					// The test controls when this worker can finish.
+				}
+			}
+			onMainThread { deliveries.addAndGet(10) }
+			lateChild.set(MetaJobs.io(work = { 100 }) { deliveries.addAndGet(it) })
+			posted.countDown()
+			1000
+		}) { deliveries.addAndGet(it) }
+		try {
+			assertTrue(started.await(5, TimeUnit.SECONDS))
+			MetaJobs.shutdown()
+			MetaJobs.beginSession()
+			release.countDown()
+			assertTrue(posted.await(5, TimeUnit.SECONDS))
+			assertTrue(queued.isCancelled && running.isCancelled && lateChild.get().isCancelled)
+			assertFalse(queued.isActive || running.isActive)
+			onMainThread { deliveries.addAndGet(10000) }
+			assertEquals(1, MetaJobs.drainCompletions())
+			assertEquals(10000, deliveries.get())
+		} finally {
+			release.countDown()
+			MetaJobs.beginSession()
+		}
+	}
+
+	@Test
 	fun `recreated application receives fresh workers and drops the previous queue`() {
 		val result = AtomicInteger()
 		MetaJobs.postToMainThread { result.addAndGet(100) }

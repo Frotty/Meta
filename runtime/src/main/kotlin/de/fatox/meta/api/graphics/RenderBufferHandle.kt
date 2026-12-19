@@ -1,7 +1,10 @@
 package de.fatox.meta.api.graphics
 
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.GL30
 import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.glutils.FrameBuffer
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.debug
@@ -16,8 +19,22 @@ private val emptyArray: Array<out Texture> = Array(0)
 class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShader) {
 
 	private var metaFrameBuffer: MetaFrameBuffer = NoMetaFrameBuffer
+	private var resolveTarget: FrameBuffer? = null
+	private var gl: GL20? = null
+	private var colorCount = 0
+	private var depth = false
 	var colorTextures: Array<out Texture> = emptyArray
 		private set
+
+	/** Reuse this pass across unrelated composition edits. [rebuild] still forces replacement. */
+	fun ensureAttachments(width: Int, height: Int) {
+		val source = metaFrameBuffer as? MultisampleFBO
+		if (source != null && gl === Gdx.gl20 && resolveTarget === source.nonMultisampledFbo &&
+			source.width == width && source.height == height &&
+			colorCount == metaShader.shaderHandle.targets.size && depth == data.hasDepth
+		) return
+		rebuild(width, height)
+	}
 
 	fun rebuild(width: Int, height: Int) {
 		log.debug { "rebuilt width=$width height=$height" }
@@ -39,6 +56,10 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 		}
 		val previous = metaFrameBuffer
 		metaFrameBuffer = source
+		resolveTarget = source.nonMultisampledFbo
+		gl = Gdx.gl20
+		colorCount = targetsNum
+		depth = data.hasDepth
 		colorTextures = textures
 		previous.dispose()
 	}
@@ -67,6 +88,10 @@ class RenderBufferHandle(var data: RenderBufferData, var metaShader: MetaGLShade
 
 	fun dispose() {
 		metaFrameBuffer.dispose()
+		metaFrameBuffer = NoMetaFrameBuffer
+		resolveTarget = null
+		colorTextures = emptyArray
+		gl = null
 		metaShader.dispose()
 	}
 }

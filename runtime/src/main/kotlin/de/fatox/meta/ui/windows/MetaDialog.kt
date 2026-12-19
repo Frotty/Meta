@@ -29,8 +29,8 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	var dialogListener: DialogListener = EmptyListener
 	private var buttonCount = 0
 	private val uiControlHelper: UiControlHelper by lazyInject()
-	private var previousCursorCatched = false
-	private var cursorCatchedCaptured = false
+	private var ownsDialogCursor = false
+	internal var requestsBackdrop = false
 
 	/**
 	 * Optional contextual bottom overlay shown above the modal backdrop while this dialog is top-most. This is kept
@@ -78,12 +78,14 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	}
 
 	internal fun captureCursorState() {
-		// Remember the caller's cursor-catch state so onRemovedFromStage can restore it on EVERY exit path.
-		if (!cursorCatchedCaptured) {
-			previousCursorCatched = Gdx.input.isCursorCatched
-			cursorCatchedCaptured = true
+		if (!ownsDialogCursor) {
+			uiControlHelper.acquireDialogCursor()
+			ownsDialogCursor = true
 		}
 	}
+
+	/** Release any exclusive inputs until [focusDialog] gives this dialog focus again. */
+	internal open fun suspendModalInput() {}
 
 	/**
 	 * Makes this dialog the front-most actor and grabs keyboard & scroll focus so it is immediately editable -
@@ -92,8 +94,7 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	 */
 	open fun focusDialog() {
 		val stage = stage ?: return
-		// Dialogs always need a usable pointer. Reassert this when an underlying dialog regains focus after a
-		// stacked dialog closes; the closing dialog may have restored a captured pre-dialog cursor state.
+		// Reassert the usable pointer when an underlying dialog regains focus.
 		Gdx.input.isCursorCatched = false
 		toFront()
 		val keyboardTarget = firstTextField()
@@ -124,9 +125,9 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 		try {
 			onHidden()
 		} finally {
-			if (cursorCatchedCaptured) {
-				cursorCatchedCaptured = false
-				Gdx.input.isCursorCatched = previousCursorCatched
+			if (ownsDialogCursor) {
+				ownsDialogCursor = false
+				uiControlHelper.releaseDialogCursor()
 			}
 			uiControlHelper.clearFocusIfInside(this)
 			uiManager.onDialogRemoved(this)

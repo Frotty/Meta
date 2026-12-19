@@ -1,7 +1,10 @@
 package de.fatox.meta.input
 
+import com.badlogic.gdx.Application
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputProcessor
+import com.badlogic.gdx.LifecycleListener
 import com.badlogic.gdx.controllers.Controller
 import com.badlogic.gdx.controllers.ControllerListener
 import com.badlogic.gdx.controllers.ControllerMapping
@@ -99,6 +102,84 @@ internal class MetaControllerCaptureTest {
 			assertEquals(listOf(Input.Keys.ESCAPE, MetaUiControllerKeys.keyFor(two, MetaUiAction.BACK, nextProfiles[two])), replacement.keysDown)
 		} finally {
 			MetaControllerListener.disconnected(second)
+		}
+	}
+
+	@Test
+	fun `backend disposal clears the controller session without recreating the manager`() {
+		GdxTestEnvironment.ensure()
+		MetaControllerListener.endSession()
+		val app = Gdx.app
+		val processor = Gdx.input.inputProcessor
+		val callbacks = mutableListOf<LifecycleListener>()
+		Gdx.app = object : Application by app {
+			override fun addLifecycleListener(listener: LifecycleListener) {
+				callbacks.add(listener)
+			}
+
+			override fun removeLifecycleListener(listener: LifecycleListener) {
+				callbacks.remove(listener)
+			}
+		}
+		try {
+			MetaInput()
+			val installed = callbacks.toList()
+			MetaControllerListener.assignPlayer(controller, MetaPlayer(1))
+			val replacement = MetaInput()
+			assertSame(replacement, MetaControllerListener.metaInput)
+			assertEquals(MetaPlayer(1), MetaControllerListener.playerOf(controller))
+			assertEquals(installed, callbacks)
+			for (callback in installed) callback.dispose()
+			assertNull(MetaControllerListener.metaInput)
+			assertEquals(MetaPlayer.ONE, MetaControllerListener.playerOf(controller))
+			MetaControllerListener.endSession()
+			assertEquals(installed, callbacks, "Removing a listener after backend disposal created a new manager")
+		} finally {
+			MetaControllerListener.endSession()
+			Gdx.input.inputProcessor = processor
+			Gdx.app = app
+		}
+	}
+
+	@Test
+	fun `application teardown drops held buttons axes and captures without a disconnect`() {
+		GdxTestEnvironment.ensure()
+		MetaInput()
+		MetaControllerListener.metaInput = input
+		val code = controller.mapping.buttonA
+		MetaControllerListener.buttonDown(controller, code)
+		controller.axes[0] = 1f
+		MetaControllerListener.axisMoved(controller, 0, 1f)
+		assertEquals(listOf(Input.Keys.ENTER, Input.Keys.RIGHT), input.keysDown)
+		val other = FakeController()
+		MetaControllerListener.assignPlayer(other, MetaPlayer(1))
+		MetaControllerListener.captureButtons(MetaPlayer(1)) { _, _ -> }
+		MetaControllerListener.buttonDown(other, code)
+		MetaControllerListener.endSession()
+		assertNull(MetaControllerListener.metaInput)
+		assertFalse(MetaControllerListener.capturing)
+		assertEquals(MetaPlayer.ONE, MetaControllerListener.playerOf(other))
+		assertTrue(input.keysUp.isEmpty())
+
+		global(clear = true) { singleton(MetaUiInputBindings()) }
+		val replacement = RecordingInput()
+		MetaControllerListener.metaInput = replacement
+		val fresh = FakeController()
+		try {
+			MetaControllerListener.buttonDown(fresh, code)
+			MetaControllerListener.buttonUp(fresh, code)
+			fresh.axes[0] = 1f
+			MetaControllerListener.axisMoved(fresh, 0, 1f)
+			fresh.axes[0] = 0f
+			MetaControllerListener.axisMoved(fresh, 0, 0f)
+			// A backend can reuse a controller object whose previous press was captured.
+			MetaControllerListener.buttonDown(other, code)
+			MetaControllerListener.buttonUp(other, code)
+			val expected = listOf(Input.Keys.ENTER, Input.Keys.RIGHT, Input.Keys.ENTER)
+			assertEquals(expected, replacement.keysDown)
+			assertEquals(expected, replacement.keysUp)
+		} finally {
+			MetaControllerListener.endSession()
 		}
 	}
 

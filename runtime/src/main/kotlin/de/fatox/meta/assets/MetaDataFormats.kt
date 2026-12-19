@@ -1,6 +1,7 @@
 package de.fatox.meta.assets
 
 import com.badlogic.gdx.utils.JsonReader
+import com.badlogic.gdx.utils.JsonValue
 import com.badlogic.gdx.utils.JsonWriter
 import de.fatox.meta.api.model.MetaAudioVideoData
 import de.fatox.meta.api.model.MetaDisplayMode
@@ -11,6 +12,9 @@ import de.fatox.meta.input.MetaUiInputProfile
 import de.fatox.meta.input.MetaUiKeyboardBindingProfile
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.Json
 import kotlin.reflect.KClass
 
@@ -24,8 +28,27 @@ internal class MetaDataFormats(private val allowLegacy: Boolean) {
 				if (!legacySyntax) throw failure
 				// Old libGDX minimal JSON allowed unquoted keys and values. Normalize the syntax
 				// with its tree parser, without handing class selection back to Json.fromJson.
-				val normalized = JsonReader().parse(text).toJson(JsonWriter.OutputType.json)
-				return Json.decodeFromString(serializer, normalized)
+				val tree = JsonReader().parse(text)
+				restoreLegacyStrings(tree, serializer.descriptor)
+				return Json.decodeFromString(serializer, tree.toJson(JsonWriter.OutputType.json))
+			}
+		}
+
+		// JsonReader retains the original spelling of a number in asString(). Restore it before
+		// toJson turns an unquoted string such as 001 or 1e2 into the number 1 or 100.
+		private fun restoreLegacyStrings(value: JsonValue, descriptor: SerialDescriptor) {
+			if (descriptor.isInline) return restoreLegacyStrings(value, descriptor.getElementDescriptor(0))
+			if (value.isNumber && descriptor.kind == PrimitiveKind.STRING) value.set(value.asString())
+			var child = value.child
+			while (child != null) {
+				val index = when (descriptor.kind) {
+					StructureKind.CLASS -> descriptor.getElementIndex(child.name ?: return)
+					StructureKind.LIST -> 0
+					StructureKind.MAP -> 1
+					else -> return
+				}
+				if (index >= 0) restoreLegacyStrings(child, descriptor.getElementDescriptor(index))
+				child = child.next
 			}
 		}
 

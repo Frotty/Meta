@@ -38,6 +38,7 @@ class EditorSceneRenderer : Renderer {
 	private val modelBatch = ModelBatch(renderContext)
 
 	private val fsquad = FullscreenQuad(1f)
+	private val passTextures = PassTextureBindings()
 	private var lastComposition: ShaderComposition? = null
 	override fun render(x: Float, y: Float) {
 		val composition = sceneHandle?.shaderComposition ?: return
@@ -49,24 +50,17 @@ class EditorSceneRenderer : Renderer {
 			bufferHandle.begin()
 			Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
 
-			renderPass(bufferHandle)
+			renderPass(bufferHandle, bufferHandles, bufferIndex)
 
 			bufferHandle.end()
 			renderContext.end()
-			for (textureIndex in 0 until bufferHandle.colorTextures.size) {
-				val texture = bufferHandle.colorTextures[textureIndex]
-				val name = "s_pass${bufferIndex}_$textureIndex"
-				UniformAssignments.customAssignments.put(name) { prog, _, context, _ ->
-					prog.setUniformi(name, context.textureBinder.bind(texture))
-				}
-			}
 		}
 
 		renderContext.begin()
 		Gdx.gl20.glViewport(0, 0, cam.viewportWidth.toInt(), cam.viewportHeight.toInt())
 		val outputBuffer = composition.outputBuffer
 		if (outputBuffer != null) {
-			renderPass(outputBuffer)
+			renderPass(outputBuffer, bufferHandles, bufferHandles.size)
 		}
 
 		renderContext.end()
@@ -76,14 +70,20 @@ class EditorSceneRenderer : Renderer {
 		debugAll(x, y, bufferHandles)
 	}
 
-	private fun renderPass(bufferHandle: RenderBufferHandle) {
+	private fun renderPass(bufferHandle: RenderBufferHandle, passes: Array<RenderBufferHandle>, completed: Int) {
 		if (bufferHandle.data.inType === RenderBufferData.IN.GEOMETRY) {
 			modelBatch.begin(cam)
 			modelBatch.render(staticModelCache, bufferHandle.metaShader)
 			modelBatch.end()
 		} else {
 			bufferHandle.metaShader.begin(cam, renderContext)
-			fsquad.render(bufferHandle.metaShader.shaderProgram)
+			val program = bufferHandle.metaShader.shaderProgram
+			for (index in 0 until completed) {
+				passTextures.bind(index, passes[index].colorTextures) { name, texture ->
+					if (program.hasUniform(name)) program.setUniformi(name, renderContext.textureBinder.bind(texture))
+				}
+			}
+			fsquad.render(program)
 			bufferHandle.metaShader.end()
 		}
 	}
@@ -141,7 +141,7 @@ class EditorSceneRenderer : Renderer {
 
 			val composition = sceneHandle?.shaderComposition ?: return
 			for (index in 0 until composition.bufferHandles.size) {
-				composition.bufferHandles[index].rebuild(width, height)
+				composition.bufferHandles[index].ensureAttachments(width, height)
 			}
 		}
 	}

@@ -23,6 +23,8 @@ fun main() {
 	val file = store.save(video, value)
 	check("\"maxFps\":172" in file.readString())
 	check(MetaData.strict(root)[video] == value)
+	file.writeString("{profile:001,maxFps:240}", false)
+	check(MetaData.strict(root)[video] == MetaAudioVideoData(profile = "001", maxFps = 240))
 
 	root.child("window").writeString("{x:25}", false)
 	check(store[MetaDataKey<MetaWindowData>("window")].x == 25f)

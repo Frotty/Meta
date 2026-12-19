@@ -55,15 +55,50 @@ object MetaJobs {
 
 	// Android may start a second application in the same process. Workers keep their
 	// own completion queue so a late callback cannot land on the next GL thread.
-	private class Session {
+	internal class Session {
 		@Volatile var stopped = false
+			private set
 		val io by lazy { RuntimePlatform.ioExecutor() }
 		val compute by lazy { Executors.newFixedThreadPool(computeParallelism, ComputeThreadFactory) }
 		val queue = ConcurrentLinkedQueue<Runnable>()
+		private val pending = HashSet<MetaJob>()
+
+		@Synchronized
+		fun newJob(): MetaJob {
+			val job = MetaJob(this)
+			if (stopped) job.markCancelled() else pending.add(job)
+			return job
+		}
+
+		@Synchronized
+		fun forget(job: MetaJob) {
+			pending.remove(job)
+		}
+
+		@Synchronized
+		fun post(completion: Runnable) {
+			if (!stopped) queue.add(completion)
+		}
+
+		fun stop() {
+			val outstanding = synchronized(this) {
+				if (stopped) return
+				stopped = true
+				queue.clear()
+				pending.toTypedArray()
+			}
+			// Includes work still waiting for a worker and results already awaiting delivery.
+			for (index in outstanding.indices) outstanding[index].cancel()
+			runCatching { io.shutdownNow() }.onFailure { log.error(it) { "Could not stop the I/O executor" } }
+			runCatching { compute.shutdownNow() }.onFailure { log.error(it) { "Could not stop the compute executor" } }
+		}
 	}
 
 	@Volatile private var session = Session()
 	private val completions get() = session.queue
+	// An old worker may survive interruption. Its progress posts and child jobs belong to its own session.
+	private val workerSession = ThreadLocal<Session>()
+	private val submittingSession get() = workerSession.get() ?: session
 
 	internal fun beginSession() {
 		if (session.stopped) session = Session()
@@ -88,7 +123,7 @@ object MetaJobs {
 	 * touch scene2d, signals or the injection graph; [onDone] may do all three.
 	 */
 	fun <T> io(scope: MetaJobScope? = null, work: () -> T, onDone: (T) -> Unit): MetaJob =
-		session.let { submit(it.io, it.queue, scope, work, onDone) }
+		submittingSession.let { submit(it, it.io, scope, work, onDone) }
 
 	/**
 	 * Runs [work] on the bounded CPU pool, then [onDone] on the main thread.
@@ -97,26 +132,28 @@ object MetaJobs {
 	 * [work] sees only what it was given.
 	 */
 	fun <T> compute(scope: MetaJobScope? = null, work: () -> T, onDone: (T) -> Unit): MetaJob =
-		session.let { submit(it.compute, it.queue, scope, work, onDone) }
+		submittingSession.let { submit(it, it.compute, scope, work, onDone) }
 
 	private fun <T> submit(
+		owner: Session,
 		executor: ExecutorService,
-		queue: ConcurrentLinkedQueue<Runnable>,
 		scope: MetaJobScope?,
 		work: () -> T,
 		onDone: (T) -> Unit,
-	): MetaJob {
-		val job = MetaJob()
+	): MetaJob = synchronized(owner) {
+		val job = owner.newJob()
 		scope?.register(job)
+		if (job.isCancelled) return job
 		submitted.incrementAndGet()
-		val future = executor.submit {
-			if (job.isCancelled) return@submit
+		val future = executor.submit worker@{
+			if (job.isCancelled) return@worker
+			workerSession.set(owner)
 			try {
 				val result = work()
 				// Checked again after the work rather than only before it: a screen can be torn down while its
 				// job runs, and applying the result then would touch actors that are already disposed.
-				if (job.isCancelled) return@submit
-				queue.add {
+				if (job.isCancelled) return@worker
+				owner.post {
 					// Claim the completion before running it. Checking isCancelled and then calling back is
 					// check-then-act: a cancel landing between the two applies the result to its owner and still
 					// leaves the handle reporting cancelled. Winning this transition is what makes the two
@@ -150,25 +187,28 @@ object MetaJobs {
 				// transition is the decision.
 				if (!job.tryFail(failure)) {
 					Thread.interrupted() // clear the flag so the pooled carrier thread is reusable
-					return@submit
+					return@worker
 				}
 				failed.incrementAndGet()
 				// Reported on the main thread, not swallowed on a worker where nothing would ever see it.
-				queue.add(FailureReport(failure))
+				owner.post(FailureReport(failure))
+			} finally {
+				workerSession.remove()
 			}
 		}
 		job.attach(future)
-		return job
+		job
 	}
 
 	/**
 	 * Queues [block] for the main thread. Backs [onMainThread]; see there for why this is not `postRunnable`.
 	 *
 	 * Safe from any thread, including before an application exists: the block waits in the queue until something
-	 * drains it, rather than running on the caller.
+	 * drains it, rather than running on the caller. A Meta worker always posts to its originating session,
+	 * which discards late progress after shutdown.
 	 */
 	fun postToMainThread(block: () -> Unit) {
-		completions.add(block)
+		submittingSession.post(block)
 	}
 
 	/**
@@ -218,16 +258,15 @@ object MetaJobs {
 	var onJobFailure: ((Throwable) -> Unit)? = null
 
 	/**
-	 * Stops both lanes and drops queued completions. Called from `Meta.dispose`.
+	 * Stops both lanes, cancels outstanding jobs, discards progress and releases the session's failure handler.
+	 * Called from `Meta.dispose`.
 	 *
 	 * Interrupts running jobs rather than waiting: a game closing does not want to block on a directory walk, and
 	 * every lane thread is a daemon so none of them keeps the JVM alive either way.
 	 */
 	fun shutdown() {
-		runCatching { session.io.shutdownNow() }
-		runCatching { session.compute.shutdownNow() }
-		completions.clear()
-		session.stopped = true
+		session.stop()
+		onJobFailure = null
 	}
 
 	/** Marks a queued entry as a failure report, so the drain never reports the reporter's own exception. */

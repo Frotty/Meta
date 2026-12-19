@@ -1,0 +1,64 @@
+apply plugin: 'jacoco'
+
+// Keep coverage probes out of normal runs and especially out of the allocation gates.
+jacoco { toolVersion = jacocoVersion }
+repositories {
+	mavenCentral {
+		content { onlyForConfigurations 'jacocoAgent', 'jacocoAnt' }
+	}
+}
+tasks.withType(Test).configureEach {
+	jacoco.enabled = name == 'reactiveTest'
+}
+
+def reactiveTest = tasks.register('reactiveTest', Test) {
+	group = 'verification'
+	description = 'Runs the reactive package tests with JaCoCo instrumentation.'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'de.fatox.meta.reactive.*' }
+	systemProperty 'reactive.fuzz.start', providers.gradleProperty('reactiveFuzzStart').getOrElse('0')
+	systemProperty 'reactive.fuzz.seeds', providers.gradleProperty('reactiveFuzzSeeds').getOrElse('256')
+	jacoco.includes = ['de.fatox.meta.reactive.*']
+}
+
+def classes = sourceSets.main.output.classesDirs.asFileTree.matching {
+	include 'de/fatox/meta/reactive/**/*.class'
+}
+def reactiveCoverageReport = tasks.register('reactiveCoverageReport', JacocoReport) {
+	group = 'verification'
+	description = 'Reports line and branch coverage of the reactive core.'
+	dependsOn reactiveTest
+	executionData reactiveTest.get()
+	classDirectories.from(classes)
+	sourceDirectories.from(sourceSets.main.allSource.srcDirs)
+	reports {
+		xml.required = true
+		html.required = true
+	}
+}
+
+def reactiveCoverage = tasks.register('reactiveCoverage', JacocoCoverageVerification) {
+	group = 'verification'
+	description = 'Checks line and branch coverage of the reactive core.'
+	dependsOn reactiveCoverageReport
+	executionData reactiveTest.get()
+	classDirectories.from(classes)
+	violationRules {
+		rule {
+			limit {
+				counter = 'LINE'
+				value = 'MISSEDCOUNT'
+				maximum = 0
+			}
+			limit {
+				counter = 'BRANCH'
+				value = 'COVEREDRATIO'
+				minimum = 0.98
+			}
+		}
+	}
+}
+
+tasks.named('check') { dependsOn reactiveCoverage }

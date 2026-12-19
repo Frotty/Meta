@@ -20,7 +20,8 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	// Internal state
 	private var handleId: Long = -1L
 	private var playbackSound: Sound? = null
-	private var playbackStartedAt = 0L
+	internal var playbackStartedAt = 0L
+		private set
 	internal val loops = definition.isLooping
 	private val durationMs = definition.durationMs
 	internal val playbackElapsed: Boolean

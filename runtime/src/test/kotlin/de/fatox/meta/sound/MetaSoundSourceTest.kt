@@ -48,6 +48,7 @@ internal class MetaSoundSourceTest {
 		Gdx.audio = audio
 		global(clear = true) {
 			singleton<AssetProvider> { assetProvider }
+			singleton<SoundHandler> { NoSoundHandler }
 		}
 	}
 
@@ -140,7 +141,6 @@ internal class MetaSoundSourceTest {
 
 	@Test
 	fun `an active loop stops on the original sound after its definition is changed`() {
-		global { singleton<SoundHandler> { NoSoundHandler } }
 		val player = MetaSoundPlayer()
 		val definition = recordingDefinition().apply { isLooping = true }
 		assertNotNull(player.playSound(definition))
@@ -151,6 +151,45 @@ internal class MetaSoundSourceTest {
 		player.stopAllSounds()
 		assertEquals(1, audio.sound.stopCalls)
 		assertEquals(0, replacement.stopCalls)
+	}
+
+	@Test
+	fun `unknown duration keeps positional and global one shots live and stoppable`() {
+		val player = MetaSoundPlayer()
+		val positional = recordingDefinition()
+		assertEquals(MetaSoundDefinition.DEFAULT_SOUND_DURATION, positional.durationMs)
+		val handle = assertNotNull(player.playSound(positional, Vector2.Zero))
+		repeat(60) { player.updateDynamicSounds(Vector2.Zero, 1f / 60f) }
+		assertTrue(handle.isPlaying)
+		assertEquals(0, audio.sound.stopCalls)
+
+		val global = recordingDefinition(maxInstances = 1)
+		assertNotNull(player.playSound(global))
+		assertNull(player.playSound(global, minimumPause = 0f))
+		assertEquals(2, audio.sound.playCalls)
+		player.stopAllSounds()
+		assertEquals(2, audio.sound.stopCalls)
+	}
+
+	@Test
+	fun `a short clip still observes its cooldown after playback ends`() {
+		global {
+			singleton<SoundHandler>(object : SoundHandler {
+				override fun duration(sound: Sound) = 0.001f
+			})
+		}
+		val player = MetaSoundPlayer()
+		val definition = recordingDefinition(maxInstances = 1).apply { minimumPauseMs = 50_000f }
+		val first = assertNotNull(player.playSound(definition))
+		assertEquals(1L, definition.durationMs)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		while (!first.playbackElapsed && System.nanoTime() < deadline) Thread.sleep(1)
+		assertTrue(first.playbackElapsed)
+		assertNull(player.playSound(definition))
+		assertNotNull(player.playSound(definition, minimumPause = 0f))
+		assertEquals(2, audio.sound.playCalls)
+		player.stopAllSounds()
+		assertNotNull(player.playSound(definition))
 	}
 
 	@Test
@@ -338,12 +377,7 @@ internal class MetaSoundSourceTest {
 	}
 
 	private fun recordingDefinition(maxInstances: Int = 4): MetaSoundDefinition {
-		return MetaSoundDefinition("sound/test.wav", maxInstances).also { definition ->
-			// Avoid loading/backend duration lookup: this test supplies a deterministic Sound directly.
-			val soundField = MetaSoundDefinition::class.java.getDeclaredField("sound")
-			soundField.isAccessible = true
-			soundField.set(definition, audio.sound)
-		}
+		return MetaSoundDefinition("sound/test.wav", maxInstances).apply { sound = audio.sound }
 	}
 }
 

@@ -28,6 +28,7 @@ import de.fatox.meta.entity.MetaEntityWorld
 import de.fatox.meta.injection.MetaInject
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.input.KeyListener
+import de.fatox.meta.input.MetaControllerListener
 import de.fatox.meta.ui.tabs.MetaTab
 import java.io.IOException
 import java.nio.file.Files
@@ -215,6 +216,7 @@ abstract class Meta(
 		cleanup { super.dispose() }
 		cleanup { MetaJobs.shutdown() }
 		cleanup { uiManager.dispose() }
+		cleanup { MetaControllerListener.endSession() }
 		cleanup { assetProvider.dispose() }
 		cleanup { MetaThreads.releaseMainThread() }
 		firstFailure?.let { throw it }
