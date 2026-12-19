@@ -16,7 +16,9 @@ import de.fatox.meta.api.graphics.MetaGLShader
 import de.fatox.meta.api.graphics.RenderBufferHandle
 import de.fatox.meta.api.model.GLShaderData
 import de.fatox.meta.api.model.RenderBufferData
+import de.fatox.meta.api.model.RenderTargetData
 import de.fatox.meta.injection.MetaInject
+import de.fatox.meta.test.AllocationProbe
 import de.fatox.meta.test.GdxTestEnvironment
 import de.fatox.meta.test.HeadlessGL20
 import java.lang.reflect.Proxy
@@ -30,6 +32,29 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class RenderBufferResolveTest {
+	@Test
+	fun `fragment outputs follow explicit locations and ignore comments`(@TempDir directory: Path) {
+		val fragment = FileHandle(directory.resolve("test.frag").toFile())
+		fragment.writeString("""
+			// layout(location = 0) out vec4 ignored;
+			  layout ( location = 1, index = 0 ) out highp vec3 normals; // color attachment 1
+			/* layout(location = 2) out vec4 unused; */
+			layout(location=0) /* albedo */
+				out vec4 color;
+		""".trimIndent(), false)
+		val handle = GLShaderHandle(fragment, fragment, fragment, GLShaderData())
+		assertEquals(listOf(RenderTargetData("vec4", "color"), RenderTargetData("vec3", "normals")), handle.targets.toList())
+
+		for (invalid in listOf("0", "2")) {
+			fragment.writeString("layout(location=0) out vec4 a; layout(location=$invalid) out vec4 b;", false)
+			assertFailsWith<IllegalArgumentException> { handle.fragmentHandle = fragment }
+			assertEquals("normals", handle.targets[1].name)
+		}
+		fragment.writeString("void main() { gl_FragColor = vec4(1.0); }", false)
+		handle.fragmentHandle = fragment
+		assertEquals("gl_FragColor", handle.targets.single().name)
+	}
+
 	@Test
 	fun `ending an MRT pass restores the viewport in backbuffer pixels`() {
 		GdxTestEnvironment.ensure()
@@ -78,6 +103,7 @@ class RenderBufferResolveTest {
 		val previousGl30 = Gdx.gl30
 		val events = mutableListOf<String>()
 		var failNextBuild = false
+		var builds = 0
 		val recorder = Proxy.newProxyInstance(GL30::class.java.classLoader, arrayOf(GL30::class.java)) { _, method, args ->
 			when (method.name) {
 				"glCheckFramebufferStatus" -> GL20.GL_FRAMEBUFFER_COMPLETE
@@ -103,6 +129,7 @@ class RenderBufferResolveTest {
 				object : GraphicsHandler by NoGraphicsHandler {
 					override fun build(fbo: MultisampleFBO) {
 						if (failNextBuild) error("Could not allocate the replacement framebuffer")
+						builds++
 						val target = FrameBufferBuilder(fbo.width, fbo.height)
 						fbo.framebufferHandle = Gdx.gl20.glGenFramebuffer()
 						val specs = fbo.bufferBuilder.textureAttachmentSpecs
@@ -127,7 +154,7 @@ class RenderBufferResolveTest {
 		try {
 			for (colorCount in 1..2) {
 				fragment.writeString(
-					(0 until colorCount).joinToString("\n") { "layout(location = $it) out vec4 color$it;" },
+					(0 until colorCount).joinToString("\n") { "  layout(location = $it) out vec4 color$it; // target $it" },
 					false,
 				)
 				for (hasDepth in listOf(false, true)) {
@@ -141,7 +168,14 @@ class RenderBufferResolveTest {
 						var previousTextures: Any? = null
 						for (width in listOf(32, 64)) {
 							events.clear()
-							handle.rebuild(width, 16)
+							val before = builds
+							handle.ensureAttachments(width, 16)
+							assertEquals(before + 1, builds)
+							handle.ensureAttachments(width, 16)
+							if (AllocationProbe.isSupported) {
+								assertEquals(0L, AllocationProbe.measure { handle.ensureAttachments(width, 16) })
+							}
+							assertEquals(before + 1, builds)
 							assertEquals(emptyList(), events.filter { it.startsWith("blit") })
 							assertNotSame(previousTextures, handle.colorTextures)
 							previousTextures = handle.colorTextures
@@ -149,10 +183,11 @@ class RenderBufferResolveTest {
 							events.clear()
 							failNextBuild = true
 							try {
-								assertFailsWith<IllegalStateException> { handle.rebuild(width + 8, 24) }
+								assertFailsWith<IllegalStateException> { handle.ensureAttachments(width + 8, 24) }
 							} finally {
 								failNextBuild = false
 							}
+							handle.ensureAttachments(width, 16)
 							assertEquals(workingFramebuffer, handle.getFBO())
 							assertSame(previousTextures, handle.colorTextures)
 							assertEquals(emptyList(), events.filter { it.startsWith("delete") })
@@ -171,6 +206,23 @@ class RenderBufferResolveTest {
 									if (hasDepth) add("blit ${width}x16 mask=${GL20.GL_DEPTH_BUFFER_BIT}")
 								}, events)
 							}
+						}
+						val before = builds
+						handle.data.hasDepth = !hasDepth
+						handle.ensureAttachments(64, 16)
+						assertEquals(before + 1, builds)
+						shader.shaderHandle.targets.add(RenderTargetData("vec4", "extra"))
+						handle.ensureAttachments(64, 16)
+						assertEquals(before + 2, builds)
+						handle.ensureAttachments(64, 16)
+						assertEquals(before + 2, builds)
+						// A replacement GL binding invalidates even a pass with identical dimensions and outputs.
+						Gdx.gl20 = object : GL20 by recorder {}
+						try {
+							handle.ensureAttachments(64, 16)
+							assertEquals(before + 3, builds)
+						} finally {
+							Gdx.gl20 = recorder
 						}
 					} finally {
 						handle.dispose()
