@@ -10,10 +10,7 @@ internal class ReactiveGraphFuzzTest {
 
 	@Test
 	fun `lazy graph and subscriptions agree with eager evaluation across writes and lifetimes`() {
-		val start = System.getProperty("reactive.fuzz.start", "0").toInt()
-		val count = System.getProperty("reactive.fuzz.seeds", "256").toInt()
-		require(count > 0)
-		repeat(count) { exercise(start + it) }
+		forEachReactiveSeed(::exercise)
 	}
 
 	private fun exercise(seed: Int) {
@@ -47,6 +44,7 @@ internal class ReactiveGraphFuzzTest {
 		}
 
 		val model = IntArray(graph.size)
+		val before = IntArray(graph.size)
 		fun evaluate() {
 			for ((offset, rule) in rules.withIndex()) {
 				val left = model[rule.left]
@@ -121,7 +119,7 @@ internal class ReactiveGraphFuzzTest {
 			toggle(graph.lastIndex)
 			repeat(250) {
 				step = it
-				val before = model.copyOf()
+				model.copyInto(before)
 				val probe = inputs.size + random.nextInt(rules.size)
 				when (random.nextInt(10)) {
 					in 0..3 -> write()
@@ -137,9 +135,11 @@ internal class ReactiveGraphFuzzTest {
 				evaluate()
 				for (i in inputs.size until graph.size) {
 					val changed = handles[i] != null && model[i] != before[i]
-					val expected = if (changed) listOf(model[i]) else emptyList()
-					assertEquals(expected, deliveries[i], "Deliveries for node $i")
-					deliveries[i].clear()
+					val actual = deliveries[i]
+					check(if (changed) actual.singleOrNull() == model[i] else actual.isEmpty()) {
+						"Node $i delivered $actual, expected ${if (changed) model[i] else "no change"}"
+					}
+					actual.clear()
 				}
 				// Leave most nodes unread for several writes, then check every dormant chain.
 				assertEquals(model[probe], graph[probe](), "Read of node $probe")
@@ -151,7 +151,7 @@ internal class ReactiveGraphFuzzTest {
 			for (i in handles.indices) if (handles[i] != null) toggle(i)
 			checkSubscriptions()
 		} catch (failure: Throwable) {
-			throw AssertionError("seed=$seed step=$step rules=$rules", failure)
+			throw AssertionError("step=$step rules=$rules", failure)
 		} finally {
 			for (handle in handles) handle?.dispose()
 		}

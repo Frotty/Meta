@@ -351,13 +351,23 @@ Three defensive checks remain in the coverage totals. A recursive read fails bef
 to itself, each live dependency has a matching observer to remove, and disposal removes queued
 effects before the next flush can reach them.
 
-The graph test compares reads, subscription deliveries and retained observers against an eager model
-for 256 seeds of 250 steps each. Failures include the seed and step. Use the first command for a
-longer run and the second to replay a single failing seed, replacing `123` with the reported number.
+Five deterministic fuzz tests share a seed range. The regular suite uses 256 seeds. Jenkins runs
+the coverage suite with 4,096 seeds. Each seed exercises the following scenarios.
+
+| Test | Steps | What it checks |
+| --- | ---: | --- |
+| Graph | 250 | Reads, subscription deliveries and retained observers against an eager model |
+| Feedback | 24 | Reentrant writes, self-corrections, failed relays, cycle limits and recovery on the same graph |
+| Cycle | 35 | Dynamic dependencies forming and breaking cycles with attached and dormant readers |
+| Failure | 32 | Shared computed failures, fallbacks, error ordering and unrelated updates |
+| Disposal | 32 | Closing or replacing owners mid-update, canceling queued peers and releasing each resource once |
+
+Failures identify the seed and step. The first command runs the CI range. The second replays
+one seed across all five tests. Replace `123` with the reported seed.
 
 ```powershell
 .\gradlew.bat :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096
-.\gradlew.bat :runtime:reactiveTest --tests "*ReactiveGraphFuzzTest" -PreactiveFuzzStart=123 -PreactiveFuzzSeeds=1
+.\gradlew.bat :runtime:reactiveTest --tests "*Reactive*FuzzTest" -PreactiveFuzzStart=123 -PreactiveFuzzSeeds=1
 ```
 
 To inspect the current window chrome, docking, and controls, launch the playground:
