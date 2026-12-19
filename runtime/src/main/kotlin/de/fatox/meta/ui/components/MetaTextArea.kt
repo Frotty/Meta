@@ -3,10 +3,10 @@ package de.fatox.meta.ui.components
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
-import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Event
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.TextArea
-import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.extensions.cursorText
@@ -44,10 +44,13 @@ open class MetaTextArea @JvmOverloads constructor(
 	private val placeholderLayout = GlyphLayout()
 	private var metaInitialized = false
 
-	val textValue: Signal<String> = signal(text)
+	val textValue: Signal<String> = signal(this.text)
 	val inputValidValue: Signal<Boolean> = signal(true)
 	@Suppress("unused")
-	private val textBinding = textValue.subscribe { setText(textValue.peek()) }
+	private val textBinding = textValue.subscribe {
+		val next = textValue.peek()
+		if (next != this.text) setText(next)
+	}
 	val isInputValid: Boolean get() = inputValidValue.peek()
 
 	var isValidationEnabled: Boolean = true
@@ -61,12 +64,6 @@ open class MetaTextArea @JvmOverloads constructor(
 		setPrefRows(prefRows)
 		if (placeholder.isNotEmpty()) setMessageText(placeholder)
 		cursorText()
-		addListener(object : ChangeListener() {
-			override fun changed(event: ChangeEvent, actor: Actor) {
-				syncTextValue()
-				validateInput()
-			}
-		})
 	}
 
 	override fun setMetaFocused(focused: Boolean) {
@@ -113,13 +110,33 @@ open class MetaTextArea @JvmOverloads constructor(
 		return super.getPrefHeight()
 	}
 
+	// As in MetaTextField, wait until all listeners have had the chance to veto the edit.
+	override fun fire(event: Event): Boolean {
+		val cancelled = super.fire(event)
+		if (event is ChangeEvent && !cancelled && metaInitialized) syncTextValue()
+		return cancelled
+	}
+
 	override fun setText(str: String) {
 		refreshFontIfStale()
 		super.setText(str)
-		if (metaInitialized) {
-			syncTextValue()
-			validateInput()
-		}
+		if (metaInitialized) syncProgrammaticEdit()
+	}
+
+	override fun appendText(str: String?) {
+		refreshFontIfStale()
+		super.appendText(str)
+		syncProgrammaticEdit()
+	}
+
+	override fun cut() {
+		refreshFontIfStale()
+		super.cut()
+		syncProgrammaticEdit()
+	}
+
+	private fun syncProgrammaticEdit() {
+		if (!programmaticChangeEvents || textValue.peek() != text) syncTextValue()
 	}
 
 	fun setInputValid(valid: Boolean) {
@@ -145,7 +162,10 @@ open class MetaTextArea @JvmOverloads constructor(
 	}
 
 	private fun syncTextValue() {
-		if (textValue.peek() != text) textValue.value = text
+		batch {
+			validateInput()
+			if (textValue.peek() != text) textValue.value = text
+		}
 	}
 
 	// Vanilla TextArea (via TextField) positions its internal BitmapFontCache straight from this actor's own x/y

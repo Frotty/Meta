@@ -2,10 +2,10 @@ package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.graphics.g2d.BitmapFont
-import com.badlogic.gdx.scenes.scene2d.Actor
+import com.badlogic.gdx.scenes.scene2d.Event
 import com.badlogic.gdx.scenes.scene2d.Stage
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
-import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener.ChangeEvent
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.drawPixelSnapped
@@ -39,10 +39,13 @@ open class MetaTextField @JvmOverloads constructor(
 	private val fontProvider = fontProvider
 	private val fontTracker = FontGenerationTracker(fontProvider)
 
-	val textValue: Signal<String> = signal(text)
+	val textValue: Signal<String> = signal(this.text)
 	val disabledValue: Signal<Boolean> = signal(isDisabled)
 	@Suppress("unused")
-	private val textBinding = textValue.subscribe { setText(textValue.peek()) }
+	private val textBinding = textValue.subscribe {
+		val next = textValue.peek()
+		if (next != this.text) setText(next)
+	}
 	@Suppress("unused")
 	private val disabledBinding = disabledValue.subscribe { setDisabled(disabledValue.peek()) }
 
@@ -56,11 +59,6 @@ open class MetaTextField @JvmOverloads constructor(
 		metaInitialized = true
 		if (placeholder.isNotEmpty()) setMessageText(placeholder)
 		cursorText()
-		addListener(object : ChangeListener() {
-			override fun changed(event: ChangeEvent, actor: Actor) {
-				syncTextValue()
-			}
-		})
 	}
 
 	protected fun installMetaTextFieldStyle(style: TextFieldStyle) {
@@ -95,10 +93,36 @@ open class MetaTextField @JvmOverloads constructor(
 		focusStyle.setFocused(focused)
 	}
 
+	// Scene2D puts the proposed text in the field before firing the event. A listener anywhere
+	// along the propagation path can still cancel it, in which case Scene2D restores the old text.
+	override fun fire(event: Event): Boolean {
+		val cancelled = super.fire(event)
+		if (event is ChangeEvent && !cancelled && metaInitialized) syncTextValue()
+		return cancelled
+	}
+
 	override fun setText(str: String) {
 		refreshFontIfStale()
 		super.setText(str)
-		if (metaInitialized) syncTextValue()
+		if (metaInitialized) syncProgrammaticEdit()
+	}
+
+	override fun appendText(str: String?) {
+		refreshFontIfStale()
+		super.appendText(str)
+		syncProgrammaticEdit()
+	}
+
+	override fun cut() {
+		refreshFontIfStale()
+		super.cut()
+		syncProgrammaticEdit()
+	}
+
+	private fun syncProgrammaticEdit() {
+		// With events enabled, fire already published an accepted change. A signal write may
+		// still need correcting when the input was filtered or the change was rejected.
+		if (!programmaticChangeEvents || textValue.peek() != text) syncTextValue()
 	}
 
 	override fun setDisabled(disabled: Boolean) {
@@ -125,7 +149,7 @@ open class MetaTextField @JvmOverloads constructor(
 		super.drawMessageText(batch, font, batch.snapTextX(x, density), batch.snapTextY(y, density), maxWidth)
 	}
 
-	private fun syncTextValue() {
+	internal open fun syncTextValue() {
 		val current = text
 		if (textValue.peek() != current) textValue.value = current
 	}

@@ -1,7 +1,5 @@
 package de.fatox.meta.ui.components
 
-import com.badlogic.gdx.scenes.scene2d.Actor
-import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.utils.Array
 import de.fatox.meta.api.graphics.FontProvider
 import de.fatox.meta.api.graphics.FontType
@@ -30,26 +28,22 @@ open class MetaInputField @JvmOverloads constructor(
 	private val validStyle = textFieldStyle(size, fontProvider, styleName)
 	private val invalidStyle = textFieldStyle(size, fontProvider, MetaSkin.TEXT_FIELD_ERROR)
 	private var restoreLastValid = false
-	private var lastValidText = text
+	private var lastValidText = this.text
 	private var validating = false
-	private var inputInitialized = false
 
 	val inputValidValue: Signal<Boolean> = signal(true)
 	val isInputValid: Boolean get() = inputValidValue.peek()
 
 	init {
-		inputInitialized = true
 		installMetaTextFieldStyle(validStyle)
-		addListener(object : ChangeListener() {
-			override fun changed(event: ChangeEvent, actor: Actor) {
-				validateInput()
-			}
-		})
 	}
 
-	override fun setText(str: String) {
-		super.setText(str)
-		if (inputInitialized && !validating) validateInput()
+	internal override fun syncTextValue() {
+		if (validating) return super.syncTextValue()
+		batch {
+			validateInput()
+			super.syncTextValue()
+		}
 	}
 
 	override fun refreshFont() {
@@ -101,8 +95,11 @@ open class MetaInputField @JvmOverloads constructor(
 			lastValidText = text
 		} else if (restoreLastValid) {
 			validating = true
-			setText(lastValidText)
-			validating = false
+			try {
+				setText(lastValidText)
+			} finally {
+				validating = false
+			}
 			valid = true
 		}
 		setInputValid(valid)

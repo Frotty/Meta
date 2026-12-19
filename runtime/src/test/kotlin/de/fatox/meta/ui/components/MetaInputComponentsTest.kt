@@ -19,10 +19,12 @@ import com.badlogic.gdx.scenes.scene2d.ui.Slider
 import com.badlogic.gdx.scenes.scene2d.ui.Table
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.badlogic.gdx.scenes.scene2d.utils.BaseDrawable
+import com.badlogic.gdx.scenes.scene2d.utils.ChangeListener
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
 import com.badlogic.gdx.scenes.scene2d.utils.FocusListener
 import com.badlogic.gdx.utils.Align
 import com.badlogic.gdx.utils.Array
+import com.badlogic.gdx.utils.Clipboard
 import com.badlogic.gdx.utils.viewport.Viewport
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.onChange
@@ -384,6 +386,109 @@ internal class MetaInputComponentsTest {
 
 		assertEquals(short.prefWidth, long.prefWidth)
 		assertNotEquals(short.prefWidth, withWideTrailing.prefWidth)
+	}
+
+	@Test
+	fun `text signals start with filtered text and follow append and cut with validation`() {
+		assertEquals("abc", MetaTextField("ab\nc").textValue.peek())
+		val validator = MetaInputValidator.fromPredicate("Too long") { it.length < 3 }
+		for (events in listOf(false, true)) {
+			val field = MetaInputField("a\nb")
+			val area = MetaTextArea("ab")
+			field.addValidator(validator)
+			area.addValidator(validator)
+			val clipboard = object : Clipboard {
+				private var value = ""
+				override fun getContents() = value
+				override fun setContents(content: String) { value = content }
+				override fun hasContents() = value.isNotEmpty()
+			}
+			for (widget in listOf(field, area)) {
+				widget.setProgrammaticChangeEvents(events)
+				widget.setClipboard(clipboard)
+				widget.appendText("c")
+				assertEquals("abc", widget.text)
+			}
+			assertEquals("abc", field.textValue.peek())
+			assertEquals("abc", area.textValue.peek())
+			assertFalse(field.isInputValid)
+			assertFalse(area.isInputValid)
+			for (widget in listOf(field, area)) {
+				widget.setSelection(0, 1)
+				widget.cut()
+				assertEquals("bc", widget.text)
+			}
+			assertEquals("bc", field.textValue.peek())
+			assertEquals("bc", area.textValue.peek())
+			assertTrue(field.isInputValid)
+			assertTrue(area.isInputValid)
+		}
+	}
+
+	@Test
+	fun `restoring a valid field never publishes the rejected value`() {
+		val field = MetaInputField("a\nb")
+		field.addValidator(MetaInputValidator.fromPredicate("Too long") { it.length < 3 })
+		field.setRestoreLastValid(true)
+		val scope = ReactiveScope()
+		try {
+			var changes = 0
+			scope.subscribe(field.textValue) { changes++ }
+			field.appendText("c")
+			assertEquals("ab", field.text)
+			assertEquals(field.text, field.textValue.peek())
+			assertTrue(field.isInputValid)
+			assertEquals(0, changes)
+		} finally {
+			scope.dispose()
+		}
+	}
+
+	@Test
+	fun `a parent veto never publishes a tentative edit to text or validation subscribers`() {
+		val stage = Stage(TestViewport(), noopBatch())
+		val scope = ReactiveScope()
+		try {
+			val field = MetaInputField("ab")
+			val area = MetaTextArea("ab")
+			val validator = MetaInputValidator.fromPredicate("Too long") { it.length < 3 }
+			field.addValidator(validator)
+			area.addValidator(validator)
+			var changes = 0
+			scope.subscribe(field.textValue) { changes++ }
+			scope.subscribe(field.inputValidValue) { changes++ }
+			scope.subscribe(area.textValue) { changes++ }
+			scope.subscribe(area.inputValidValue) { changes++ }
+			val veto = object : ChangeListener() {
+				override fun changed(event: ChangeEvent, actor: Actor) = event.cancel()
+			}
+			stage.root.addListener(veto)
+			for (widget in listOf(field, area)) {
+				stage.addActor(widget)
+				stage.keyboardFocus = widget
+				stage.keyTyped('x')
+				assertEquals("ab", widget.text)
+			}
+			assertEquals(0, changes)
+			assertEquals("ab", field.textValue.peek())
+			assertEquals("ab", area.textValue.peek())
+			assertTrue(field.isInputValid)
+			assertTrue(area.isInputValid)
+			stage.root.removeListener(veto)
+			for (widget in listOf(field, area)) {
+				stage.keyboardFocus = widget
+				stage.keyTyped('x')
+				assertEquals(3, widget.text.length)
+			}
+			assertEquals(4, changes)
+			assertEquals(field.text, field.textValue.peek())
+			assertEquals(area.text, area.textValue.peek())
+			assertFalse(field.isInputValid)
+			assertFalse(area.isInputValid)
+		} finally {
+			scope.dispose()
+			stage.dispose()
+		}
 	}
 
 	@Test
