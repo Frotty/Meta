@@ -1,0 +1,3 @@
+rootProject.name = 'meta-android-consumer'
+include 'runtime-android'
+project(':runtime-android').projectDir = file('../../runtime-android')

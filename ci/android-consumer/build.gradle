@@ -1,0 +1,16 @@
+// Supply the same plugins an Android host supplies, without an Android SDK.
+buildscript {
+	def pins = new Properties()
+	file('../../gradle.properties').withInputStream { pins.load(it) }
+	repositories { mavenCentral() }
+	dependencies {
+		classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$pins.kotlinVersion"
+		classpath "org.jetbrains.kotlin:kotlin-serialization:$pins.kotlinVersion"
+	}
+}
+
+project(':runtime-android') {
+	// A game can include the same source project in its own build.
+	layout.buildDirectory.set(rootProject.layout.buildDirectory.dir('runtime-android'))
+	repositories { mavenCentral() }
+}

@@ -331,10 +331,13 @@ and consume `breakpoint`, `matches(query)`, or `resolve(responsiveValue)` throug
 
 ## Develop and verify
 
-Run the same compile and test gates as CI:
+Run the same compile and test gates as CI. The standalone Android consumer checks the Java 17 runtime
+sources without an Android SDK. CI compiles both smoke fixtures and leaves execution to equipped hosts.
 
 ```powershell
 .\gradlew.bat verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin
+.\gradlew.bat :runtime:metadataSmokeClasses :editor-desktop:graphicsSmokeClasses
+.\gradlew.bat -p ci/android-consumer :runtime-android:compileKotlin
 .\gradlew.bat :runtime:test :editor:test
 .\gradlew.bat :runtime:perfCheck
 ```
