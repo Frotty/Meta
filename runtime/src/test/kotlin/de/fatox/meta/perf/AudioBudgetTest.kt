@@ -59,7 +59,7 @@ class AudioBudgetTest {
 		global(clear = true) {
 			singleton<AssetProvider> { StubAssetProvider() }
 			// Engine code resolves the platform handlers from the graph, so a test that builds its own has to
-			// supply them. NoSoundHandler reports zero duration, which only affects repeat cooldowns.
+			// supply them. NoSoundHandler leaves one-shots on the default duration.
 			singleton<SoundHandler> { NoSoundHandler }
 		}
 		player = MetaSoundPlayer()

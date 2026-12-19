@@ -50,9 +50,12 @@ class MetaSoundDefinition(soundName: String, val maxInstances: Int = 4) {
 		set(value) {
 			field = value
 
-			// The handler comes from the injection graph, which Meta.create() populates. Duration only feeds
-			// repeat cooldowns, and NoSoundHandler answers zero, so a platform without one still plays sound.
-			this.durationMs = (soundHandler.duration(value) * 1000L).toLong()
+			// A backend without duration support returns zero. Expiring immediately would fade a
+			// positional clip on its first update and let global clips escape stopAllSounds.
+			val seconds = soundHandler.duration(value)
+			durationMs = if (seconds.isFinite() && seconds > 0f) {
+				(seconds * 1000f).toLong().coerceAtLeast(1L)
+			} else DEFAULT_SOUND_DURATION
 		}
 	var isLooping: Boolean = false
 	var audibleRange: Float = DEFAULT_SOUND_RANGE

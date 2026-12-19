@@ -20,8 +20,14 @@ import kotlin.math.sqrt
  * Improved MetaSoundPlayer with fade-out support on sound stops.
  */
 class MetaSoundPlayer {
+	private class Playback(maxInstances: Int) {
+		val handles = Array<MetaSoundHandle>(maxInstances)
+		// A short clip can finish before the repeat cooldown expires.
+		var lastOneShotAt = 0L
+	}
+
 	private val soundDefinitions = ObjectMap<String, MetaSoundDefinition>()
-	private val playingHandles = ObjectMap<MetaSoundDefinition, Array<MetaSoundHandle>>()
+	private val playingHandles = ObjectMap<MetaSoundDefinition, Playback>()
 	private val dynamicHandles = Array<MetaSoundHandle>()
 
 	private val metaAssetProvider: AssetProvider by lazyInject()
@@ -68,15 +74,14 @@ class MetaSoundPlayer {
 			if (initialVolume <= 0f) return null
 		}
 
-		val handleList = playingHandles.getOrPut(soundDefinition) { Array(soundDefinition.maxInstances) }
+		val playback = playingHandles.getOrPut(soundDefinition) { Playback(soundDefinition.maxInstances) }
+		val handleList = playback.handles
 		cleanupHandles(handleList)
 
-		// Ensure we don't spam the same sound within minimumPause time
-		// (this is a simple approach; you can refine logic as needed).
-		if (handleList.size > 0) {
-			// Handles are appended in play order, so the last entry is the most recent play.
-			// (first() would be the OLDEST live handle, disabling the check while older instances exist.)
-			val lastPlayTime = handleList.peek().startTime
+		// Pending starts also reserve their slot. Failed and cancelled starts leave no cooldown.
+		if (minimumPause > 0f && (handleList.size > 0 || playback.lastOneShotAt != 0L)) {
+			val latestRequest = if (handleList.size > 0) handleList.peek().startTime else 0L
+			val lastPlayTime = maxOf(latestRequest, playback.lastOneShotAt)
 			val cooldown = MetaSoundPlaybackPolicy.cooldownMs(
 				minimumPause,
 				normalizedDistance,
@@ -165,6 +170,7 @@ class MetaSoundPlayer {
 					sound.play(globalVolume, 1f, 0f)
 				soundHandle.setPlayback(sound, id, globalVolume, 0f)
 			}
+			if (!soundHandle.loops && soundHandle.isPlaying) playback.lastOneShotAt = soundHandle.playbackStartedAt
 		}
 		handleList.add(soundHandle)
 		return soundHandle
@@ -243,11 +249,13 @@ class MetaSoundPlayer {
 	 */
 	fun stopAllSounds() {
 		stopAllSoundSources()
-		playingHandles.forEachEntryReentrant { _, soundHandles ->
+		playingHandles.forEachEntryReentrant { _, playback ->
+			val soundHandles = playback.handles
 			for (i in soundHandles.size - 1 downTo 0) {
 				stopSound(soundHandles[i], false)
 			}
 			soundHandles.clear()
+			playback.lastOneShotAt = 0L
 		}
 		// Dynamic handles may have been evicted from playingHandles but still be playing; stop them too.
 		// stopSound is idempotent, so handles present in both collections are stopped only once.
