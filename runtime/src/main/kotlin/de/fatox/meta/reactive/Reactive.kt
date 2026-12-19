@@ -222,7 +222,11 @@ fun doubleSignal(initial: Double): DoubleSignal = DoubleSignalNode(initial, EXAC
 /** Creates a double-specialized writable signal with custom primitive equality. */
 fun doubleSignal(initial: Double, equals: DoubleEquality): DoubleSignal = DoubleSignalNode(initial, equals)
 
-/** Creates a lazily-evaluated, memoized derived value from [compute]. */
+/**
+ * Creates a lazily evaluated, memoized derived value. Keep [compute] pure.
+ * Readers of the same failed evaluation see the same exception at their read site, so they can
+ * choose a fallback. A subsequent change lets the computation retry even after a dependency cycle.
+ */
 fun <T> computed(equals: (T, T) -> Boolean = { a, b -> a == b }, compute: () -> T): ReactiveValue<T> =
 	ComputedNode(compute, equals)
 
@@ -415,7 +419,7 @@ class ReactiveScope : Disposable {
 
 private enum class NodeState { CLEAN, CHECK, DIRTY }
 
-private var currentObserver: ReactiveNode? = null
+private var currentObserver: ReactiveObserver? = null
 private var batchDepth = 0
 private val pendingEffects = ArrayDeque<EffectNode>()
 private var flushing = false
@@ -431,23 +435,10 @@ private fun collectFailure(first: Throwable?, next: Throwable): Throwable {
 	return first
 }
 
-/**
- * Base for every node. A node can play two roles: a SOURCE (observable - [observers]/[version]) and an OBSERVER
- * (reads other sources - [sources]/[sourceVersions]/[state]). A [SignalNode] is only a source, an [EffectNode]
- * only an observer, and a [ComputedNode] is both.
- */
+/** A plain signal needs a version and its readers, but no dependency lists of its own. */
 private abstract class ReactiveNode {
-	// Source role.
-	@JvmField val observers = ArrayList<ReactiveNode>()
+	@JvmField val observers = ArrayList<ReactiveObserver>()
 	@JvmField var version = 0
-
-	// Observer role.
-	@JvmField val sources = ArrayList<ReactiveNode>()
-	@JvmField val sourceVersions = com.badlogic.gdx.utils.IntArray(4) // primitive ints - no boxing per tracked read
-	@JvmField var state = NodeState.CLEAN
-
-	/** True once an [EffectNode] is disposed; a disposed observer must never re-register anywhere. */
-	@JvmField var disposed = false
 
 	/** Subscribe the running observer (if any) to this source. */
 	fun trackRead() {
@@ -458,40 +449,23 @@ private abstract class ReactiveNode {
 		if (obs.isLive) addObserver(obs)
 	}
 
-	// Only effects keep a graph live. A computed retains its own dependencies for memoization, but a
-	// long-lived signal must not keep every transient computed that ever read it.
-	private val isLive: Boolean get() = this is EffectNode || observers.isNotEmpty()
-
-	private fun addObserver(observer: ReactiveNode) {
+	private fun addObserver(observer: ReactiveObserver) {
 		observers.add(observer)
-		if (observers.size == 1) {
+		if (this is ComputedNode<*> && observers.size == 1) {
 			for (i in sources.indices) sources[i].addObserver(this)
 		}
 	}
 
-	private fun removeObserver(observer: ReactiveNode) {
-		if (observers.remove(observer) && observers.isEmpty()) {
+	fun removeObserver(observer: ReactiveObserver) {
+		if (observers.remove(observer) && this is ComputedNode<*> && observers.isEmpty()) {
 			for (i in sources.indices) sources[i].removeObserver(this)
 		}
-	}
-
-	/** Drop all of this observer's subscriptions (called before a re-run and on dispose). */
-	fun clearSources() {
-		if (isLive) {
-			for (i in sources.indices) sources[i].removeObserver(this)
-		}
-		sources.clear()
-		sourceVersions.clear()
 	}
 
 	/** Tell observers this source changed ([NodeState.DIRTY]) or might have ([NodeState.CHECK]). */
 	fun notifyObservers(newState: NodeState) {
-		var i = observers.size - 1
-		while (i >= 0) {
-			// observers list only grows during a run (never shrinks mid-notify), so reverse index is safe.
-			if (i < observers.size) observers[i].markStale(newState)
-			i--
-		}
+		// Invalidation only sets flags and queues work. No user code or subscription changes until the flush.
+		for (i in observers.size - 1 downTo 0) observers[i].markStale(newState)
 	}
 
 	protected fun publishChange() {
@@ -501,25 +475,48 @@ private abstract class ReactiveNode {
 		if (batchDepth == 0) flushEffects()
 	}
 
-	private fun markStale(newState: NodeState) {
-		val wasClean = state == NodeState.CLEAN
+	/** Plain signals are always current. */
+	open fun updateIfNecessary() {}
+}
+
+/** Only effects and computeds can track dependencies and receive invalidations. */
+private abstract class ReactiveObserver : ReactiveNode() {
+	@JvmField val sources = ArrayList<ReactiveNode>()
+	@JvmField val sourceVersions = com.badlogic.gdx.utils.IntArray(4)
+	@JvmField var state = NodeState.CLEAN
+	@JvmField var disposed = false
+
+	// Only effects keep a graph live. Dormant computeds retain inputs for memoization without
+	// letting long-lived signals keep every transient computed that ever read them.
+	val isLive: Boolean get() = this is EffectNode || observers.isNotEmpty()
+
+	fun clearSources() {
+		if (isLive) {
+			for (i in sources.indices) sources[i].removeObserver(this)
+		}
+		sources.clear()
+		sourceVersions.clear()
+	}
+
+	fun markStale(newState: NodeState) {
 		if (state.ordinal < newState.ordinal) state = newState
 		// onStale runs even when the state did not upgrade: an effect can be stale-but-unqueued (e.g. after its
 		// body threw during a flush) and must be able to re-enqueue itself on the next source change.
-		onStale(wasClean)
+		onStale()
 	}
 
-	/** ComputedNode propagates CHECK downstream (once); EffectNode schedules itself (if not already queued). */
-	protected open fun onStale(wasClean: Boolean) {}
-
-	/** Recompute / run if stale. Default: nothing (a plain SignalNode is never stale). */
-	open fun updateIfNecessary() {}
+	/** ComputedNode propagates CHECK downstream once per write. EffectNode queues itself once per run. */
+	protected abstract fun onStale()
 
 	/** Pull each source up to date, then report whether any actually changed since we last read it. */
 	protected fun anySourceChanged(): Boolean {
 		for (i in sources.indices) {
-			sources[i].updateIfNecessary()
-			if (sources[i].version != sourceVersions[i]) return true
+			val source = sources[i]
+			// A conditional dependency may have changed direction. Only a read from the new
+			// computation can establish a cycle. Never follow an old edge back into this check.
+			if (source is ComputedNode<*> && source.updating) return true
+			source.updateIfNecessary()
+			if (source.version != sourceVersions[i]) return true
 		}
 		return false
 	}
@@ -649,13 +646,17 @@ private class DoubleSignalNode(initial: Double, private val equals: DoubleEquali
 }
 
 private val UNSET = Any()
+// Only the active evaluation path. The deque's storage is reused across reads.
+private val evaluating = ArrayDeque<ComputedNode<*>>()
 
 private class ComputedNode<T>(
 	private val compute: () -> T,
 	private val equals: (T, T) -> Boolean,
-) : ReactiveNode(), ReactiveValue<T> {
-	private var updating = false
-	private var evaluationFailed = false
+) : ReactiveObserver(), ReactiveValue<T> {
+	private var frame = -1
+	val updating: Boolean get() = frame >= 0
+	private var notifiedRevision = -1L
+	private var failure: Throwable? = null
 	private var checkedRevision = -1L
 	private var cached: Any? = UNSET
 
@@ -665,43 +666,62 @@ private class ComputedNode<T>(
 
 	override val value: T
 		get() {
-			// Bring ourselves up to date FIRST, then subscribe - so the version a dependent records is our final,
-			// post-recompute version. (Recording it before recompute would make every recheck look like a change.)
-			try {
-				updateIfNecessary()
-			} finally {
-				// Keep the dependency on a failed read so the consumer can retry. A recursive read would add a cycle.
-				if (!updating) trackRead()
+			if (updating) {
+				trackCycleInputs()
+				throw ReactiveCycleException("Reactive cycle detected while evaluating a computed value")
 			}
+			updateIfNecessary()
+			// Record the final version even on failure. Throw here, inside the caller's read,
+			// so an effect or computed can select a fallback during an update just as on its first run.
+			trackRead()
+			failure?.let { throw it }
 			@Suppress("UNCHECKED_CAST")
 			return cached as T
 		}
 
-	override fun onStale(wasClean: Boolean) {
-		// Our cached value may now be out of date - tell downstream observers to re-check (not necessarily re-run).
-		// After a failed evaluation, downstream effects may already have consumed their pending checks.
-		if (wasClean || evaluationFailed) {
-			evaluationFailed = false
-			notifyObservers(NodeState.CHECK)
+	// Attaching the recursive edge would make the cycle keep itself alive after disposal.
+	// Instead watch the inputs that selected this path, including selectors in intermediate
+	// frames. Any of them can break the cycle after the original view has gone away.
+	private fun trackCycleInputs() {
+		val visited = HashSet<ReactiveNode>()
+		fun visit(node: ReactiveNode) {
+			if (!visited.add(node)) return
+			if (node is ComputedNode<*>) {
+				for (i in node.sources.indices) visit(node.sources[i])
+			} else {
+				node.trackRead()
+			}
 		}
+		for (i in frame until evaluating.size) visit(evaluating[i])
+	}
+
+	override fun onStale() {
+		// Suppress duplicate paths through a diamond, but let a later write reach an effect
+		// that skipped its own invalidation while it was running.
+		if (notifiedRevision == writeRevision) return
+		notifiedRevision = writeRevision
+		notifyObservers(NodeState.CHECK)
 	}
 
 	override fun updateIfNecessary() {
 		if (state == NodeState.CLEAN && (observers.isNotEmpty() || checkedRevision == writeRevision)) return
-		if (updating) throw ReactiveCycleException("Reactive cycle detected while evaluating a computed value")
-		updating = true
+		// Share a failed evaluation across all dependents of this write. A subsequent change
+		// retries it, including a change that breaks a temporary dependency cycle.
+		if (failure != null && checkedRevision == writeRevision) return
+		frame = evaluating.size
+		evaluating.addLast(this)
 		try {
 			if (state == NodeState.DIRTY || anySourceChanged()) recompute() else state = NodeState.CLEAN
-			checkedRevision = writeRevision
-			evaluationFailed = false
-		} catch (failure: Throwable) {
+			failure = null
+		} catch (error: Throwable) {
 			state = NodeState.DIRTY
-			evaluationFailed = true
-			// An observer may have rendered a fallback. Recovery must publish even the same value again.
+			failure = error
 			cached = UNSET
-			throw failure
+			version++
 		} finally {
-			updating = false
+			checkedRevision = writeRevision
+			evaluating.removeLast()
+			frame = -1
 		}
 	}
 
@@ -725,7 +745,7 @@ private class ComputedNode<T>(
 	}
 }
 
-private class EffectNode(private val run: () -> Unit, private val name: String?) : ReactiveNode(), Disposable {
+private class EffectNode(private val run: () -> Unit, private val name: String?) : ReactiveObserver(), Disposable {
 	private val cleanups = ArrayDeque<() -> Unit>()
 
 	/** True while this effect sits in [pendingEffects] - tracked explicitly so it is never enqueued twice. */
@@ -747,7 +767,7 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 		if (disposed) untracked(block) else cleanups.add(block)
 	}
 
-	override fun onStale(wasClean: Boolean) {
+	override fun onStale() {
 		if (!queued && !running && !disposed) {
 			queued = true
 			pendingEffects.addLast(this)
@@ -755,12 +775,8 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 	}
 
 	override fun updateIfNecessary() {
-		if (disposed) return
-		when (state) {
-			NodeState.CLEAN -> return
-			NodeState.CHECK -> if (anySourceChanged()) execute() else state = NodeState.CLEAN
-			NodeState.DIRTY -> execute()
-		}
+		if (disposed || state == NodeState.CLEAN) return
+		if (state == NodeState.DIRTY || anySourceChanged()) execute() else state = NodeState.CLEAN
 	}
 
 	private fun execute() {

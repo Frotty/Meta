@@ -155,6 +155,50 @@ internal class ReactiveTest {
 	}
 
 	@Test
+	fun `primitive compatibility getters track reads while generic peeks remain untracked`() {
+		fun <T> verify(cell: Signal<T>, initial: T, next: T) {
+			val reads = mutableListOf<T>()
+			val calls = mutableListOf<T>()
+			val peeks = mutableListOf<T>()
+			val scope = ReactiveScope()
+			try {
+				scope.effect { reads.add(cell.value) }
+				scope.effect { calls.add(cell()) }
+				scope.effect { peeks.add(cell.peek()) }
+				cell.value = next
+				cell.update { initial }
+				assertEquals(listOf(initial, next, initial), reads)
+				assertEquals(reads, calls)
+				assertEquals(listOf(initial), peeks)
+			} finally {
+				scope.dispose()
+			}
+		}
+		verify(booleanSignal(false), false, true)
+		verify(intSignal(0), 0, Int.MAX_VALUE)
+		verify(longSignal(0L), 0L, Long.MIN_VALUE)
+		verify(floatSignal(-0f), -0f, 0f)
+		verify(doubleSignal(Double.NaN), Double.NaN, Double.POSITIVE_INFINITY)
+	}
+
+	@Test
+	fun `repeated reads subscribe once and a disposing effect cannot resubscribe`() {
+		val source = signal(0)
+		val scope = ReactiveScope()
+		var runs = 0
+		scope.effect {
+			runs++
+			val value = source()
+			assertEquals(value, source())
+			if (value == 1) scope.dispose()
+			assertEquals(value, source())
+		}
+		source.value = 1
+		source.value = 2
+		assertEquals(2, runs)
+	}
+
+	@Test
 	fun `reactive scope owns every specialized primitive subscription`() {
 		val enabled = booleanSignal(false)
 		val count = intSignal(0)
@@ -273,7 +317,11 @@ internal class ReactiveTest {
 		val second = floatSignal(0f)
 		var effectRuns = 0
 		var subscriptionRuns = 0
-		effect { first.floatValue + second.floatValue; effectRuns++ }
+		val sums = mutableListOf<Float>()
+		val binding = effect {
+			sums.add(first.floatValue + second.floatValue)
+			effectRuns++
+		}
 		val subscription = first.subscribe { subscriptionRuns++ }
 
 		batch {
@@ -287,6 +335,8 @@ internal class ReactiveTest {
 		first.floatValue = 3f
 		assertEquals(3, effectRuns)
 		assertEquals(1, subscriptionRuns)
+		assertEquals(listOf(0f, 3f, 5f), sums)
+		binding.dispose()
 	}
 
 	@Test
@@ -577,6 +627,33 @@ internal class ReactiveTest {
 	// ----------------------------------------------------------------------------------------- computed
 
 	@Test
+	fun `nullable projections keep the last equal value across branch changes and dormancy`() {
+		val primary = signal<String?>(null)
+		val secondary = signal<String?>("ON")
+		val selected = computed<String?>(equals = { a, b -> a.equals(b, ignoreCase = true) }) {
+			primary() ?: secondary()
+		}
+		val seen = mutableListOf<String?>()
+		val view = effect { seen.add(selected()) }
+		try {
+			primary.value = "on"
+			assertEquals("ON", selected())
+			secondary.value = null
+			assertTrue(secondary.observerList().isEmpty())
+			primary.value = null
+			secondary.value = "off"
+			assertEquals(listOf("ON", null, "off"), seen)
+		} finally {
+			view.dispose()
+		}
+		primary.value = "OFF"
+		assertEquals("off", selected())
+		primary.value = null
+		secondary.value = null
+		assertEquals(null, selected())
+	}
+
+	@Test
 	fun `computed is lazy and memoized`() {
 		val a = signal(2)
 		var computeCount = 0
@@ -854,9 +931,7 @@ internal class ReactiveTest {
 	@Test
 	fun `a signal does not retain transient computed chains after the last scope closes`() {
 		val source = intSignal(1)
-		// Check the retaining edge directly so collection timing cannot make this test flaky.
-		val observers = source.javaClass.superclass.getDeclaredField("observers").apply { isAccessible = true }
-			.get(source) as List<*>
+		val observers = source.observerList()
 		repeat(1000) {
 			val doubled = computed { source.intValue * 2 }
 			val derived = computed { doubled() + 1 }
@@ -1015,6 +1090,74 @@ internal class ReactiveTest {
 	}
 
 	// ----------------------------------------------------------------------------------------- error recovery
+
+	@Test
+	fun `all attached roots of a temporarily cyclic graph recover when the selector changes`() {
+		val follow = signal(false)
+		lateinit var second: ReactiveValue<Int>
+		val first = computed { if (follow()) second() else 0 }
+		second = computed { first() + 1 }
+		val scope = ReactiveScope()
+		val left = mutableListOf<Int?>()
+		val right = mutableListOf<Int?>()
+		try {
+			scope.effect { right.add(try { second() } catch (_: ReactiveCycleException) { null }) }
+			scope.effect { left.add(try { first() } catch (_: ReactiveCycleException) { null }) }
+			follow.value = true
+			follow.value = false
+			assertEquals(listOf(0, null, 0), left)
+			assertEquals(listOf(1, null, 1), right)
+		} finally {
+			scope.dispose()
+		}
+	}
+
+	@Test
+	fun `a cycle can be broken by an intermediate selector after the first view detaches`() {
+		val follow = signal(false)
+		val route = intSignal(1)
+		val linked = computed { route.intValue > 0 }
+		lateinit var last: ReactiveValue<Int>
+		val middle = computed { if (linked()) last() else 5 }
+		val first = computed { if (follow()) middle() else 0 }
+		last = computed { first() + 1 }
+		val displayed = mutableListOf<Int?>()
+		val survivor = effect { displayed.add(try { last() } catch (_: ReactiveCycleException) { null }) }
+		val view = effect { first() }
+		try {
+			assertFailsWith<ReactiveCycleException> { follow.value = true }
+			view.dispose()
+			route.intValue = 0
+			assertEquals(listOf(1, null, 6), displayed)
+		} finally {
+			view.dispose()
+			survivor.dispose()
+		}
+	}
+
+	@Test
+	fun `shared failed evaluation reaches each reader once and recovers on the next change`() {
+		val input = signal("1")
+		var parses = 0
+		val parsed = computed {
+			parses++
+			input().toInt()
+		}
+		val shown = mutableListOf<Int?>()
+		val scope = ReactiveScope()
+		try {
+			scope.effect { shown.add(try { parsed() } catch (_: NumberFormatException) { null }) }
+			scope.effect { parsed() }
+			scope.effect { parsed() }
+			val failure = assertFailsWith<NumberFormatException> { input.value = "" }
+			assertTrue(failure.suppressed.isEmpty())
+			input.value = "1"
+			assertEquals(listOf(1, null, 1), shown)
+			assertEquals(3, parses)
+		} finally {
+			scope.dispose()
+		}
+	}
 
 	@Test
 	fun `a failed read recovers even when the result equals the last successful value`() {
