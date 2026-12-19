@@ -8,6 +8,38 @@ import kotlin.test.assertTrue
 
 internal class ReactivePropagationTest {
 	@Test
+	fun `an effect requeued during comparison sees changes exactly once in either read order`() {
+		for (readCounterFirst in listOf(false, true)) checkReentrantComparison(readCounterFirst)
+	}
+
+	private fun checkReentrantComparison(readCounterFirst: Boolean) {
+		val source = intSignal(0)
+		val comparisons = intSignal(0)
+		// Stress the queue with a reentrant comparator. Ordinary comparators should be pure.
+		val projection = computed<Int>(equals = { old, next ->
+			comparisons.updateInt { it + 1 }
+			old == next
+		}) { source.intValue % 2 }
+		val seen = mutableListOf<Pair<Int, Int>>()
+		val binding = effect {
+			if (readCounterFirst) {
+				val count = comparisons.intValue
+				seen.add(projection() to count)
+			} else {
+				seen.add(projection() to comparisons.intValue)
+			}
+		}
+		try {
+			source.intValue = 1
+			source.intValue = 3 // The projection stays equal, but its comparison changed another input.
+			source.intValue = 4
+			assertEquals(listOf(0 to 0, 1 to 1, 1 to 2, 0 to 3), seen, "counter first = $readCounterFirst")
+		} finally {
+			binding.dispose()
+		}
+	}
+
+	@Test
 	fun `a successful batch propagates an effect failure after flushing other observers`() {
 		val source = signal(0)
 		val projected = computed { source() * 2 }

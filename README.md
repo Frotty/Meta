@@ -343,9 +343,13 @@ sources without an Android SDK. CI compiles both smoke fixtures and leaves execu
 ```
 
 The reactive coverage check runs the package tests with JaCoCo in a separate JVM. It requires every
-executable line in `de.fatox.meta.reactive` and at least 97% of branches. Open
+executable line in `de.fatox.meta.reactive` and at least 98% of branches. Open
 `runtime/build/reports/jacoco/reactiveCoverageReport/html/index.html` to see uncovered paths.
 Normal tests and allocation budgets run without probes.
+
+Three defensive checks remain in the coverage totals. A recursive read fails before subscribing
+to itself, each live dependency has a matching observer to remove, and disposal removes queued
+effects before the next flush can reach them.
 
 The graph test compares reads, subscription deliveries and retained observers against an eager model
 for 256 seeds of 250 steps each. Failures include the seed and step. Use the first command for a

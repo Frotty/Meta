@@ -55,7 +55,7 @@ def reactiveCoverage = tasks.register('reactiveCoverage', JacocoCoverageVerifica
 			limit {
 				counter = 'BRANCH'
 				value = 'COVEREDRATIO'
-				minimum = 0.97
+				minimum = 0.98
 			}
 		}
 	}

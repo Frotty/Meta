@@ -270,15 +270,18 @@ fun <T> batch(block: () -> T): T {
 		throw t
 	} finally {
 		batchDepth--
-		if (batchDepth == 0) {
-			// Writes made before a throw are already committed, so still flush - but never let a flush failure
-			// swallow the block's own exception.
-			try {
-				flushEffects()
-			} catch (flushError: Throwable) {
-				if (thrown != null) collectFailure(thrown, flushError) else throw flushError
-			}
-		}
+		if (batchDepth == 0) flushBatch(thrown)
+	}
+}
+
+// Both normal and exceptional exits commit their writes. Preserve the block's failure
+// as the primary exception if flushing those writes also fails.
+private fun flushBatch(blockFailure: Throwable?) {
+	try {
+		flushEffects()
+	} catch (flushError: Throwable) {
+		if (blockFailure == null) throw flushError
+		collectFailure(blockFailure, flushError)
 	}
 }
 
@@ -776,7 +779,13 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 
 	override fun updateIfNecessary() {
 		if (disposed || state == NodeState.CLEAN) return
-		if (state == NodeState.DIRTY || anySourceChanged()) execute() else state = NodeState.CLEAN
+		if (state == NodeState.DIRTY || anySourceChanged()) {
+			execute()
+		} else if (!queued) {
+			// A comparison can invalidate an input we already checked. Leave that new
+			// invalidation for its queued pass even when this projection stayed equal.
+			state = NodeState.CLEAN
+		}
 	}
 
 	private fun execute() {
