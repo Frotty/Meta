@@ -5,6 +5,7 @@
 apply plugin: 'java-test-fixtures'
 apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 apply from: rootProject.file('gradle/native-metadata.gradle')
+apply from: rootProject.file('gradle/reactive-coverage.gradle')
 
 kotlin.sourceSets.main.kotlin.srcDir('src/jvm/kotlin')
 

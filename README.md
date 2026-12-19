@@ -338,8 +338,22 @@ sources without an Android SDK. CI compiles both smoke fixtures and leaves execu
 .\gradlew.bat verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin
 .\gradlew.bat :runtime:metadataSmokeClasses :editor-desktop:graphicsSmokeClasses
 .\gradlew.bat -p ci/android-consumer :runtime-android:compileKotlin
-.\gradlew.bat :runtime:test :editor:test
+.\gradlew.bat :runtime:test :editor:test :runtime:reactiveCoverage
 .\gradlew.bat :runtime:perfCheck
+```
+
+The reactive coverage check runs the package tests with JaCoCo in a separate JVM. It requires every
+executable line in `de.fatox.meta.reactive` and at least 97% of branches. Open
+`runtime/build/reports/jacoco/reactiveCoverageReport/html/index.html` to see uncovered paths.
+Normal tests and allocation budgets run without probes.
+
+The graph test compares reads, subscription deliveries and retained observers against an eager model
+for 256 seeds of 250 steps each. Failures include the seed and step. Use the first command for a
+longer run and the second to replay a single failing seed, replacing `123` with the reported number.
+
+```powershell
+.\gradlew.bat :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096
+.\gradlew.bat :runtime:reactiveTest --tests "*ReactiveGraphFuzzTest" -PreactiveFuzzStart=123 -PreactiveFuzzSeeds=1
 ```
 
 To inspect the current window chrome, docking, and controls, launch the playground:

@@ -48,7 +48,7 @@ pipeline {
             steps { sh 'gradle -p ci/android-consumer :runtime-android:compileKotlin --no-daemon --stacktrace' }
         }
         stage('Tests') {
-            steps { sh 'gradle :runtime:test :editor:test --no-daemon --stacktrace' }
+            steps { sh 'gradle :runtime:test :editor:test :runtime:reactiveCoverage --no-daemon --stacktrace' }
         }
         stage('Frame budgets') {
             steps { sh 'gradle :runtime:perfCheck --no-daemon --stacktrace' }
@@ -78,7 +78,7 @@ pipeline {
             junit allowEmptyResults: true, testResults: '**/build/test-results/test/*.xml,**/build/test-results/perfCheck/*.xml'
         }
         failure {
-            archiveArtifacts allowEmptyArchive: true, artifacts: '**/build/reports/tests/**'
+            archiveArtifacts allowEmptyArchive: true, artifacts: '**/build/reports/tests/**,runtime/build/reports/jacoco/**'
         }
         cleanup {
             sh '''
