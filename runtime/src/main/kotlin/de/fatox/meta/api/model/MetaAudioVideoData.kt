@@ -91,6 +91,7 @@ object MetaDisplayTransition {
 	internal fun finishAfterCallbacks(expectedBounds: IntArray? = null, transition: Long = generation) {
 		// LWJGL mode changes produce resize callbacks after the setter returns. Keep the guard through two render queues.
 		Gdx.app.postRunnable {
+			if (transition != generation) return@postRunnable
 			Gdx.app.postRunnable settle@{
 				if (transition != generation) return@settle
 				try {
@@ -122,6 +123,10 @@ object MetaDisplayTransition {
 			Gdx.graphics.height == expected[3] &&
 			windowHandler.x == expected[0] &&
 			windowHandler.y == expected[1]
+
+	internal fun endSession() {
+		if (inProgress) cancel(generation)
+	}
 
 	internal fun cancel(transition: Long) {
 		if (transition != generation) return

@@ -1,6 +1,7 @@
 package de.fatox.meta.api
 
 import com.badlogic.gdx.ScreenAdapter
+import de.fatox.meta.Cleanup
 import de.fatox.meta.reactive.ReactiveScope
 
 /**
@@ -15,6 +16,7 @@ abstract class ReactiveScreenAdapter : ScreenAdapter() {
 		private set
 
 	private var shown = false
+	private var hiding = false
 	private var disposed = false
 
 	final override fun show() {
@@ -25,46 +27,32 @@ abstract class ReactiveScreenAdapter : ScreenAdapter() {
 		try {
 			onShown()
 		} catch (failure: Throwable) {
-			runCleanup(failure) { hide() }
+			Cleanup(failure).invoke { hide() }
 			throw failure
 		}
 	}
 
 	final override fun hide() {
-		if (!shown) return
-		var failure: Throwable? = null
-		try {
-			onHidden()
-		} catch (error: Throwable) {
-			failure = error
-			throw error
-		} finally {
-			shown = false
-			runCleanup(failure) { reactiveScope.dispose() }
-		}
+		if (!shown || hiding) return
+		hiding = true
+		val cleanup = Cleanup()
+		cleanup { onHidden() }
+		cleanup { reactiveScope.dispose() }
+		shown = false
+		hiding = false
+		// Either hook above can request disposal. Finish it once, after the presentation has ended.
+		if (disposed) cleanup { onDisposed() }
+		cleanup.rethrow()
 	}
 
 	final override fun dispose() {
 		if (disposed) return
 		disposed = true
-		var failure: Throwable? = null
-		try {
-			if (shown) hide() else reactiveScope.dispose()
-		} catch (error: Throwable) {
-			failure = error
-			throw error
-		} finally {
-			runCleanup(failure) { onDisposed() }
-		}
-	}
-
-	private inline fun runCleanup(priorFailure: Throwable?, cleanup: () -> Unit) {
-		try {
-			cleanup()
-		} catch (failure: Throwable) {
-			if (priorFailure == null) throw failure
-			if (failure !== priorFailure) priorFailure.addSuppressed(failure)
-		}
+		if (shown) return hide()
+		val cleanup = Cleanup()
+		cleanup { reactiveScope.dispose() }
+		cleanup { onDisposed() }
+		cleanup.rethrow()
 	}
 
 	protected open fun onShown(): Unit = Unit
