@@ -123,12 +123,10 @@ class MetaUiManager : UIManager {
 	}
 
 	/**
-	 * The stack of currently-shown modal dialogs that requested a backdrop, top-most last. This is the single source
-	 * of truth for the shared backdrop: [backdropEffect] reacts to it, so the backdrop's presence and z-position are
-	 * always a pure function of which dialogs are actually on screen - it can never be orphaned by a dialog that was
-	 * disposed through an unusual path. [MetaDialog.setStage] keeps it accurate via [onDialogRemoved].
+	 * Dialogs in presentation order. The top visible dialog owns input, even when it didn't request
+	 * a backdrop. The shared shield stays below the top dialog that did request one.
 	 */
-	private val modalDialogs = ArrayList<MetaDialog>()
+	private val shownDialogs = ArrayList<MetaDialog>()
 	private val modalRevision = intSignal(0)
 	private var topDialog: MetaDialog? = null
 
@@ -141,7 +139,7 @@ class MetaUiManager : UIManager {
 		// Only a dialog that is actually on stage AND visible should hold the input-blocking backdrop up. A dialog
 		// being hidden (isVisible=false during a close fade, or hidden by other windows) must not keep the shield
 		// over whatever is beneath it.
-		val top = visibleBackdropDialog()
+		val top = visibleDialog(backdropOnly = true)
 		val topStage = top?.stage
 		if (top != null && topStage != null) {
 			top.toFront()
@@ -163,19 +161,24 @@ class MetaUiManager : UIManager {
 		}
 		// Refocus only when the top dialog actually changes, so we never steal focus from a field the user clicked.
 		updateDialogFocus(top)
+		if (top != null && topDialog !== top) topDialog?.toFront()
 		// Dialogs were just (re)fronted; keep toasts above them.
 		uiRenderer.getToastManager().toFront()
 		MetaTooltip.bringVisibleToFront()
 	}
 
-	private fun visibleBackdropDialog(): MetaDialog? =
-		modalDialogs.lastOrNull { it.stage != null && it.isVisible && !it.isManagerConcealed }
+	private fun visibleDialog(backdropOnly: Boolean = false): MetaDialog? = shownDialogs.lastOrNull {
+		(!backdropOnly || it.requestsBackdrop) && it.stage != null && it.isVisible && !it.isManagerConcealed
+	}
 
-	private fun updateDialogFocus(top: MetaDialog?) {
-		if (top === topDialog) return
+	private fun updateDialogFocus(modal: MetaDialog? = visibleDialog(backdropOnly = true)) {
+		val top = visibleDialog()
+		val changed = top !== topDialog
+		if (!changed && top == null) return
+		if (changed) topDialog?.suspendModalInput()
 		topDialog = top
-		uiControlHelper.setModalFocus(top, contentTable)
-		top?.focusDialog()
+		uiControlHelper.setModalFocus(if (modal != null) top else null, contentTable)
+		if (changed) top?.focusDialog()
 	}
 	private val preventShowWindowSignal = booleanSignal(false)
 	override val preventShowWindowState: ReactiveValue<Boolean> get() = preventShowWindowSignal
@@ -207,7 +210,7 @@ class MetaUiManager : UIManager {
 	}
 
 	override fun onDialogBottomOverlayChanged(dialog: MetaDialog) {
-		if (modalDialogs.contains(dialog)) modalRevision.updateInt { it + 1 }
+		if (shownDialogs.contains(dialog)) modalRevision.updateInt { it + 1 }
 	}
 
 	private fun updateBottomOverlay(overlay: Actor?) {
@@ -443,6 +446,10 @@ class MetaUiManager : UIManager {
 			if (!preventShowWindow) {
 				// A press/drag that began behind the modal must not complete through it after the dialog appears.
 				uiRenderer.cancelTouchFocus()
+				// A covered rebind prompt still owns its captures legitimately. Suspend both before
+				// checking for stale grabs. Regaining focus restores them without resetting the result.
+				topDialog?.suspendModalInput()
+				topDialog = null
 				// Defense-in-depth for the input contract: a fresh modal should start with NO exclusive grab active.
 				// If one is still set here it means a previous owner (e.g. a key-rebind dialog) leaked it without
 				// popping - a real bug that would otherwise make this dialog's buttons silently dead. Surface it
@@ -455,17 +462,14 @@ class MetaUiManager : UIManager {
 					}
 					metaInput.clearExclusiveProcessors()
 				}
-				if (showBackdrop) {
-					// Register as the new top-most modal; the backdropEffect positions the shared backdrop just
-					// beneath it and gives it focus. Re-add (remove first) so re-showing pushes it back to the top.
-					modalDialogs.remove(this)
-					modalDialogs.add(this)
-					captureCursorState()
-					// Capture the screen's controller focus before show() can select a dialog action, even in a batch.
-					updateDialogFocus(visibleBackdropDialog())
-				}
+				shownDialogs.remove(this)
+				shownDialogs.add(this)
+				requestsBackdrop = showBackdrop
+				captureCursorState()
+				// Capture the screen's controller focus before show() can select a dialog action, even in a batch.
+				updateDialogFocus()
 				show()
-				if (showBackdrop) modalRevision.updateInt { it + 1 } else toFront()
+				modalRevision.updateInt { it + 1 }
 			}
 		}
 	}
@@ -1114,8 +1118,8 @@ class MetaUiManager : UIManager {
 	override fun onDialogRemoved(dialog: MetaDialog) {
 		// Called by MetaDialog the instant it leaves the stage, by ANY path. Drop it from the modal stack and let
 		// backdropEffect re-derive the backdrop's position/presence and move focus to the next dialog down (if any).
-		if (modalDialogs.remove(dialog)) {
-			updateDialogFocus(visibleBackdropDialog())
+		if (shownDialogs.remove(dialog)) {
+			updateDialogFocus()
 			modalRevision.updateInt { it + 1 }
 		}
 	}
@@ -1176,7 +1180,7 @@ class MetaUiManager : UIManager {
 			}
 		}
 		concealedWindows.clear()
-		modalDialogs.clear()
+		shownDialogs.clear()
 		screenBottomOverlay = null
 		displayedBottomOverlay = null
 		bottomOverlayLayer.clearChildren()
