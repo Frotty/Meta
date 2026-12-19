@@ -115,6 +115,13 @@ Unregistered game types keep the reflective libGDX fallback. Register each game 
 use, then switch to `MetaData.strict()` to make a missing registration fail immediately. Apply
 `org.jetbrains.kotlin.plugin.serialization` at the game's Kotlin version to generate serializers.
 
+For exceptional old plaintext shapes, use `registerMigrating(Type::class, Type.serializer(), migrate, ::Type)`.
+The callback receives a libGDX `JsonValue` tree only after direct decoding fails. Transform only recognized
+legacy fields. Meta validates the result with the same generated serializer. Reads leave the file untouched,
+and the next explicit save writes the current schema. Keep the old field names and omitted defaults stable.
+In a strict store a failed decode returns `StoredValue.Unreadable` and blocks overwrites until a successful
+reread. The default compatibility store still quarantines malformed plaintext files.
+
 ```kotlin
 @Serializable
 @SerialName("game.progress")

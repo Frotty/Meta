@@ -30,6 +30,10 @@ deliberately left out.
 
 ## Persistence (`MetaData.kt`)
 
+Use `registerMigrating` only for exceptional legacy plaintext shapes. The callback edits a temporary tree
+when normal decoding fails. A strict store leaves rejected files in place and blocks saves until reread.
+Quarantine on decode failure applies to the default compatibility store.
+
 **libGDX `Json` writes prototype-relative.** A field equal to the value a default-constructed instance would have is
 omitted, so saving an all-defaults object produces `{}`. That is not a bug and not worth "fixing", but it has a
 consequence that is easy to miss: **changing a default silently changes what existing saves mean**, because the old
