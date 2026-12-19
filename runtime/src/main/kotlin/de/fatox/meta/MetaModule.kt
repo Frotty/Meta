@@ -53,15 +53,15 @@ object MetaModule {
 			singleton<SoundHandler>("default") { NoSoundHandler }
 			singleton<GraphicsHandler>("default") { NoGraphicsHandler }
 			singleton<FontProvider>("default") { MetaFontProvider() }
-			singleton { MetaSoundPlayer() }
-			singleton<FocusRenderer> { DefaultFocusRenderer() }
-			singleton<UIRenderer> { MetaUIRenderer() }
-			singleton<UIManager> { MetaUiManager() }
-			singleton { ModelBuilder() }
-			singleton { MetaInputDevices() }
-			singleton<MetaInputProcessor> { MetaInput(inject()) }
-			singleton { MetaUiInputBindings() }
-			singleton { MetaUiInputProfiles() }
+			singleton("default") { MetaSoundPlayer() }
+			singleton<FocusRenderer>("default") { DefaultFocusRenderer() }
+			singleton<UIRenderer>("default") { MetaUIRenderer() }
+			singleton<UIManager>("default") { MetaUiManager() }
+			singleton("default") { ModelBuilder() }
+			singleton("default") { MetaInputDevices() }
+			singleton<MetaInputProcessor>("default") { MetaInput(inject()) }
+			singleton("default") { MetaUiInputBindings() }
+			singleton("default") { MetaUiInputProfiles() }
 			singleton<EntityManager<Meta3DEntity>>("default") { MetaEntityManager() }
 			singleton("default") { MetaTaskManager() }
 			singleton("", "default")
@@ -71,7 +71,7 @@ object MetaModule {
 			singleton("default") {
 				SpriteBatch(1000, inject("spritebatch-shader")).apply { enableBlending() }
 			}
-			singleton {
+			singleton("default") {
 				PerspectiveCamera(67f, Gdx.graphics.width.toFloat(), Gdx.graphics.height.toFloat()).apply {
 					position.set(0f, 50f, 50f)
 					near = 0.1f
