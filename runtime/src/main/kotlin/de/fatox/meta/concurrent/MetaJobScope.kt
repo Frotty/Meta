@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicReference
  * is the single most common async crash in a game UI, and [MetaJobScope] exists to make it structurally impossible
  * rather than something every screen has to remember.
  */
-class MetaJob internal constructor() {
+class MetaJob internal constructor(private var owner: MetaJobs.Session? = null) {
 	private val state = AtomicReference(State.RUNNING)
 	private val future = AtomicReference<Future<*>?>(null)
 
@@ -50,8 +50,16 @@ class MetaJob internal constructor() {
 	 * have been updated, and reporting "cancelled" then would be a lie. Returns whether cancellation actually won.
 	 */
 	fun cancel(): Boolean {
-		if (!state.compareAndSet(State.RUNNING, State.CANCELLED)) return false
+		if (!settle(State.RUNNING, State.CANCELLED)) return false
 		future.get()?.cancel(true)
+		return true
+	}
+
+	// Only the winning terminal transition may detach the handle from its session.
+	private fun settle(expected: State, terminal: State): Boolean {
+		if (!state.compareAndSet(expected, terminal)) return false
+		owner?.forget(this)
+		owner = null
 		return true
 	}
 
@@ -66,7 +74,7 @@ class MetaJob internal constructor() {
 
 	/** Settles a claimed completion that ran cleanly. */
 	internal fun finishApplied() {
-		state.compareAndSet(State.APPLYING, State.COMPLETE)
+		settle(State.APPLYING, State.COMPLETE)
 	}
 
 	/**
@@ -77,12 +85,11 @@ class MetaJob internal constructor() {
 	 */
 	internal fun tryFail(cause: Throwable): Boolean {
 		failure = cause
-		return state.compareAndSet(State.RUNNING, State.FAILED) ||
-			state.compareAndSet(State.APPLYING, State.FAILED)
+		return settle(State.RUNNING, State.FAILED) || settle(State.APPLYING, State.FAILED)
 	}
 
 	internal fun markCancelled() {
-		state.compareAndSet(State.RUNNING, State.CANCELLED)
+		settle(State.RUNNING, State.CANCELLED)
 	}
 
 	/**

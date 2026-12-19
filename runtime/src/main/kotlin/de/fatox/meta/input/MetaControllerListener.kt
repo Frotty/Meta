@@ -1,7 +1,11 @@
 package de.fatox.meta.input
 
+import com.badlogic.gdx.Application
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.LifecycleListener
 import com.badlogic.gdx.controllers.Controller
 import com.badlogic.gdx.controllers.ControllerListener
+import com.badlogic.gdx.controllers.Controllers
 import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.IntIntMap
 import com.badlogic.gdx.utils.IntSet
@@ -41,10 +45,51 @@ object MetaControllerListener : ControllerListener {
 	private val heldButtons = ObjectMap<Controller, IntIntMap>()
 	private val suppressedDownButtons = ObjectMap<Controller, IntSet>()
 	private val captureTargets = Array<ButtonCapture>()
+	private var registration: Registration? = null
 
 	var deadzone = 0.39f
 
 	private const val NO_KEY = -1
+
+	internal fun install(input: MetaInput) {
+		val app = Gdx.app
+		if (registration?.app !== app) {
+			if (registration != null) clearSession()
+			Controllers.addListener(this)
+			registration = Registration(app).also { app.addLifecycleListener(it) }
+		}
+		metaInput = input
+	}
+
+	// Controllers.removeListener initializes a manager if there isn't one. libGDX can already have
+	// disposed the manager before Meta.dispose, so only unregister directly while the app is live.
+	private class Registration(val app: Application) : LifecycleListener {
+		override fun pause() = Unit
+		override fun resume() = Unit
+		override fun dispose() {
+			if (registration === this) clearSession()
+		}
+	}
+
+	internal fun endSession() {
+		val current = registration
+		clearSession()
+		if (current != null && current.app === Gdx.app) {
+			current.app.removeLifecycleListener(current)
+			Controllers.removeListener(this)
+		}
+	}
+
+	private fun clearSession() {
+		registration = null
+		metaInput = null
+		// No synthetic releases here. Those can trigger actions on a screen that is being torn down.
+		heldButtons.clear()
+		suppressedDownButtons.clear()
+		axisStates.clear()
+		playerAssignments.clear()
+		captureTargets.clear()
+	}
 
 	/** Assigns [controller] to [player]. Unassigned controllers belong to [MetaPlayer.ONE]. */
 	fun assignPlayer(controller: Controller, player: MetaPlayer) {
