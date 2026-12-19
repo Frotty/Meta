@@ -217,7 +217,8 @@ fun interface SplashStartupLoad {
  *
  * The constructor overloads cover combinations of two and three callbacks positionally, which is already as far as
  * that reads clearly. This is the same set as one argument, so a caller can supply any subset, and adding a
- * callback here does not widen that matrix again.
+ * callback here does not widen that matrix again. Supplying either asset callback selects the worker,
+ * including when only [queueAssets] is provided.
  */
 data class SplashCallbacks(
 	/** Discovery and queue construction, run in order on a low-priority worker. Neither may touch GL or scene2d.
@@ -258,6 +259,7 @@ class SplashScreen private constructor(
 	private val fontConfiguration: SplashFontConfiguration,
 	private val beforeFadeOut: (() -> Unit)? = null,
 	private val startupLoad: SplashStartupLoad? = null,
+	private val useAssetWorker: Boolean = assetPreparation != null,
 ) : ScreenAdapter() {
 	/** Any combination of the callbacks, including [SplashCallbacks.startupLoad], which has no positional form. */
 	constructor(
@@ -272,6 +274,7 @@ class SplashScreen private constructor(
 		fonts,
 		callbacks.beforeFadeOut,
 		callbacks.startupLoad,
+		useAssetWorker = callbacks.prepareAssets != null || callbacks.queueAssets != null,
 	)
 
 	constructor(onLoaded: () -> Unit) : this(onLoaded, null, null, SplashPresentation(), SplashFontConfiguration())
@@ -593,7 +596,7 @@ class SplashScreen private constructor(
 	private fun advancePhase(frameDelta: Float) {
 		when (phase) {
 			SplashPhase.FADE_IN -> if (phaseElapsed >= presentation.transition.fadeInDuration && Meta.canChangeScreen()) {
-				if (assetPreparation == null) enterPhase(SplashPhase.QUEUEING) else startPreparation()
+				if (useAssetWorker) startPreparation() else enterPhase(SplashPhase.QUEUEING)
 			}
 			SplashPhase.PREPARING -> {
 				if (preparationComplete) {
@@ -639,7 +642,6 @@ class SplashScreen private constructor(
 
 	private fun startPreparation() {
 		enterPhase(SplashPhase.PREPARING)
-		val preparation = assetPreparation ?: return
 		// Resolved here, on the GL thread, and captured, so the worker below calls a method on an object that
 		// already exists instead of reaching into the injection graph. `MetaInject` keeps its singletons in
 		// unsynchronized maps and hands out `LazyThreadSafetyMode.NONE` delegates, so a worker resolving a service
@@ -647,7 +649,7 @@ class SplashScreen private constructor(
 		val fonts = fontProvider
 		val worker = Thread({
 			try {
-				if (!disposed) preparation.task.invoke()
+				if (!disposed) assetPreparation?.task?.invoke()
 				if (!disposed) assetQueue?.task?.invoke()
 			} catch (failure: Throwable) {
 				if (!disposed) preparationFailure = failure
@@ -954,7 +956,8 @@ class SplashScreen private constructor(
 	private fun updateStatusText() {
 		if (presentation.style == SplashStyle.QUIET) return
 		val font = detailFont ?: return
-		val status = presentation.statusFor(phase)
+		val status = if (phase == SplashPhase.PREPARING && assetPreparation == null) presentation.queueStatus
+			else presentation.statusFor(phase)
 		if (displayedStatus == status) return
 		displayedStatus = status
 		statusText = createText(font, status, MetaColor.TEXT_MUTED)

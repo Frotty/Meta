@@ -65,7 +65,6 @@ internal class SplashScreenTest {
 		val sliceBudgets = ArrayList<Int>()
 		val splash = SplashScreen(
 			SplashCallbacks(
-				queueAssets = { events.add("queue") },
 				startupLoad = { millis ->
 					sliceFrames.add(frame)
 					sliceBudgets.add(millis)
@@ -81,7 +80,6 @@ internal class SplashScreenTest {
 
 		assertTrue(frames > 0, "the splash never finished loading in $frameCap frames: $events")
 		assertEquals(4, sliceFrames.size, "the startup load was not called until it reported completion")
-		assertEquals("queue", events.first(), "assets must be queued before the application loads its own")
 		assertEquals("loaded", events.last(), "the loaded callback ran before startup work had finished")
 		// One call per frame, never four in a row: the whole reason for the phase is that the
 		// panel draws between the steps. Draining the queue inside one frame would satisfy every
@@ -176,6 +174,62 @@ internal class SplashScreenTest {
 			order,
 			"a step began while another was still on the stack",
 		)
+	}
+
+	@Test
+	fun `named queue without preparation runs on a worker while the panel keeps drawing`() {
+		val renderThread = Thread.currentThread()
+		val worker = AtomicReference<Thread>()
+		val started = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val events = ArrayList<String>()
+		val splash = SplashScreen(SplashCallbacks(
+			queueAssets = {
+				worker.set(Thread.currentThread())
+				started.countDown()
+				check(release.await(5, TimeUnit.SECONDS))
+				events.add("queue")
+			},
+			startupLoad = { events.add("slice"); true },
+			onLoaded = {
+				assertSame(renderThread, Thread.currentThread())
+				events.add("loaded")
+			},
+		), SplashPresentation(transition = SplashTransitionConfiguration(fadeInDuration = frameSeconds)))
+		try {
+			splash.show()
+			splash.render(frameSeconds)
+			assertTrue(started.await(5, TimeUnit.SECONDS))
+			assertTrue(worker.get() !== renderThread)
+			val batch = MetaInject.inject<SpriteBatch>()
+			val before = batch.totalRenderCalls
+			repeat(5) { splash.render(frameSeconds) }
+			assertTrue(batch.totalRenderCalls >= before + 5)
+			assertTrue(events.isEmpty())
+			release.countDown()
+			worker.get().join(5000)
+			assertFalse(worker.get().isAlive)
+			assertTrue(splash.runUntil { events.contains("loaded") } > 0)
+			assertEquals(listOf("queue", "slice", "loaded"), events)
+		} finally {
+			release.countDown()
+			splash.dispose()
+		}
+	}
+
+	@Test
+	fun `positional queue without preparation stays on the render thread`() {
+		val renderThread = Thread.currentThread()
+		var queuedOn: Thread? = null
+		var loaded = false
+		val splash = SplashScreen({ queuedOn = Thread.currentThread() }, { loaded = true })
+		try {
+			splash.show()
+			assertTrue(splash.runUntil { loaded } > 0)
+			assertSame(renderThread, queuedOn)
+		} finally {
+			splash.dispose()
+		}
 	}
 
 	@Test
