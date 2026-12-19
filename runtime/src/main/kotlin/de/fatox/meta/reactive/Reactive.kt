@@ -519,6 +519,8 @@ private abstract class ReactiveObserver : ReactiveNode() {
 			// computation can establish a cycle. Never follow an old edge back into this check.
 			if (source is ComputedNode<*> && source.updating) return true
 			source.updateIfNecessary()
+			// A user callback during the refresh can dispose the effect and clear both lists.
+			if (disposed) return false
 			if (source.version != sourceVersions[i]) return true
 		}
 		return false

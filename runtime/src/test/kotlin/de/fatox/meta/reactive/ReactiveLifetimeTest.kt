@@ -9,6 +9,40 @@ import kotlin.test.assertTrue
 
 internal class ReactiveLifetimeTest {
 	@Test
+	fun `disposing the owner while checking its second input stops validation immediately`() {
+		val source = intSignal(0)
+		val other = signal("label")
+		val scope = ReactiveScope()
+		val projection = computed<Int>(equals = { old, next ->
+			scope.dispose()
+			old == next
+		}) { source.intValue }
+		val survivingValues = mutableListOf<Int>()
+		val survivor = effect { survivingValues.add(source.intValue) }
+		var runs = 0
+		var cleanups = 0
+		try {
+			scope.effect {
+				other()
+				projection()
+				runs++
+				onCleanup { cleanups++ }
+			}
+			source.intValue = 1
+			assertTrue(scope.isDisposed)
+			assertNoObservers(other)
+			assertNoObservers(projection)
+			source.intValue = 2
+			assertEquals(1, runs)
+			assertEquals(1, cleanups)
+			assertEquals(listOf(0, 1, 2), survivingValues)
+		} finally {
+			scope.dispose()
+			survivor.dispose()
+		}
+	}
+
+	@Test
 	fun `failed setup preserves the original error and suppresses teardown failure without leaking the chain`() {
 		val source = signal(1)
 		val derived = computed { source() * 2 }
@@ -287,7 +321,3 @@ internal class ReactiveLifetimeTest {
 		assertTrue(source.observerList().isEmpty(), "A source retained a detached observer")
 	}
 }
-
-// Inspect the retaining edge directly. Waiting for the GC would make lifetime tests nondeterministic.
-internal fun ReactiveValue<*>.observerList(): List<*> =
-	javaClass.getField("observers").apply { isAccessible = true }.get(this) as List<*>
