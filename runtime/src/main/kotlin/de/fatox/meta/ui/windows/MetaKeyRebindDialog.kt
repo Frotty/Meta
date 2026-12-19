@@ -3,6 +3,7 @@ package de.fatox.meta.ui.windows
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.controllers.Controller
+import de.fatox.meta.Cleanup
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.input.MetaControllerListener
@@ -137,8 +138,10 @@ class MetaKeyRebindDialog @JvmOverloads constructor(
 	}
 
 	private fun finish(capture: MetaRebindCapture) {
-		capturedSignal.value = capture
-		close()
+		val cleanup = Cleanup()
+		cleanup { capturedSignal.value = capture }
+		cleanup { close() }
+		cleanup.rethrow()
 	}
 
 	/**

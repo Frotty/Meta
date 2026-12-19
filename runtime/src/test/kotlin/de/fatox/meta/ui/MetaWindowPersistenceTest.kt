@@ -4,9 +4,12 @@ import com.badlogic.gdx.Files
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.ScreenAdapter
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import de.fatox.meta.ScreenConfig
 import de.fatox.meta.api.model.MetaWindowData
+import de.fatox.meta.api.ui.FocusRenderer
 import de.fatox.meta.api.ui.UIManager
+import de.fatox.meta.api.ui.UIRenderer
 import de.fatox.meta.api.ui.WindowConfig
 import de.fatox.meta.api.ui.register
 import de.fatox.meta.api.ui.registerSingleton
@@ -35,6 +38,14 @@ internal class MetaWindowPersistenceTest {
 	private class Level : ScreenAdapter()
 	private abstract class BagTab : MetaTab()
 	private class InventoryWindow : MetaWindow("Inventory")
+	private class RetryWindow : MetaWindow("Retry") {
+		var attempts = 0
+		var releases = 0
+		override fun onShown() {
+			disposeOnDetach { releases++ }
+			if (++attempts == 1) error("initialization failed")
+		}
+	}
 	private class Prompt : MetaDialog("Prompt", false) {
 		var failOnHide = false
 		val disposed get() = reactiveScope.isDisposed
@@ -86,6 +97,28 @@ internal class MetaWindowPersistenceTest {
 		if (fail) assertFailsWith<IllegalStateException> { prompt.remove() } else prompt.remove()
 		assertTrue(prompt.disposed)
 		assertEquals(0, ui.currentlyActiveWindows.size)
+	}
+
+	@Test
+	fun `failed window attachment tears down the partial presentation and allows retry`() {
+		MetaInject.global {
+			singleton("default") { SpriteBatch().also { MetaHeadlessUi.own(it) } }
+			singleton<FocusRenderer> { DefaultFocusRenderer() }
+			singleton<UIRenderer> { MetaUIRenderer() }
+		}
+		windows.registerSingleton("retry") { RetryWindow() }
+		val ui = MetaInject.inject<UIManager>()
+		val window = ui.getWindow(RetryWindow::class)
+		val error = assertFailsWith<IllegalStateException> { ui.showWindow(RetryWindow::class) }
+		assertEquals("initialization failed", error.message)
+		assertFalse(window.hasParent())
+		assertEquals(1, window.releases)
+		assertEquals(0, ui.currentlyActiveWindows.size)
+		assertSame(window, ui.showWindow(RetryWindow::class))
+		assertTrue(window.hasParent())
+		assertEquals(2, window.attempts)
+		window.close()
+		assertEquals(2, window.releases)
 	}
 
 	@Test

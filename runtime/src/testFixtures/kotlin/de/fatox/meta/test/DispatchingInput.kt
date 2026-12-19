@@ -187,8 +187,12 @@ class DispatchingInput : MetaInputProcessor {
 	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
 		heldKeys.add(keycode)
 		grab()?.takeIf { it.acceptsControllerDispatch(controllerPlayer) }?.let {
-			val consumed = it.keyDown(keycode)
-			if (consumed && physicalKeyboard && grab() !== it) capturedKeyboardKeys.add(keycode)
+			var consumed = true
+			try {
+				consumed = it.keyDown(keycode)
+			} finally {
+				if (consumed && physicalKeyboard && grab() !== it) capturedKeyboardKeys.add(keycode)
+			}
 			return false
 		}
 		notifyKeyListeners(keycode) { listener -> listener.onDown() }
