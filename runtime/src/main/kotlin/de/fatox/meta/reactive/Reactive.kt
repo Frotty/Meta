@@ -422,6 +422,8 @@ private var flushing = false
 
 /** Monotonic id of the current flush; effects use it to reset their per-flush run counter (see cycle detection). */
 private var flushId = 0
+// Dormant computeds have no upstream subscriptions. A write makes their next read check source versions.
+private var writeRevision = 0L
 
 private fun collectFailure(first: Throwable?, next: Throwable): Throwable {
 	if (first == null) return next
@@ -453,12 +455,31 @@ private abstract class ReactiveNode {
 		if (obs === this || obs.disposed || obs.sources.contains(this)) return
 		obs.sources.add(this)
 		obs.sourceVersions.add(version)
-		observers.add(obs)
+		if (obs.isLive) addObserver(obs)
+	}
+
+	// Only effects keep a graph live. A computed retains its own dependencies for memoization, but a
+	// long-lived signal must not keep every transient computed that ever read it.
+	private val isLive: Boolean get() = this is EffectNode || observers.isNotEmpty()
+
+	private fun addObserver(observer: ReactiveNode) {
+		observers.add(observer)
+		if (observers.size == 1) {
+			for (i in sources.indices) sources[i].addObserver(this)
+		}
+	}
+
+	private fun removeObserver(observer: ReactiveNode) {
+		if (observers.remove(observer) && observers.isEmpty()) {
+			for (i in sources.indices) sources[i].removeObserver(this)
+		}
 	}
 
 	/** Drop all of this observer's subscriptions (called before a re-run and on dispose). */
 	fun clearSources() {
-		for (i in sources.indices) sources[i].observers.remove(this)
+		if (isLive) {
+			for (i in sources.indices) sources[i].removeObserver(this)
+		}
 		sources.clear()
 		sourceVersions.clear()
 	}
@@ -473,7 +494,8 @@ private abstract class ReactiveNode {
 		}
 	}
 
-	protected fun publishPrimitiveChange() {
+	protected fun publishChange() {
+		writeRevision++
 		version++
 		notifyObservers(NodeState.DIRTY)
 		if (batchDepth == 0) flushEffects()
@@ -528,9 +550,7 @@ private class SignalNode<T>(initial: T, private val equals: (T, T) -> Boolean) :
 			MetaThreads.assertMain("write a signal")
 			if (equals(current, newValue)) return
 			current = newValue
-			version++
-			notifyObservers(NodeState.DIRTY)
-			if (batchDepth == 0) flushEffects()
+			publishChange()
 		}
 
 	override fun peek(): T = current
@@ -549,7 +569,7 @@ private class BooleanSignalNode(initial: Boolean, private val equals: BooleanEqu
 			MetaThreads.assertMain("write a signal")
 			if (equals.areEqual(current, newValue)) return
 			current = newValue
-			publishPrimitiveChange()
+			publishChange()
 		}
 	override fun peekBoolean(): Boolean = current
 }
@@ -567,7 +587,7 @@ private class IntSignalNode(initial: Int, private val equals: IntEquality) : Rea
 			MetaThreads.assertMain("write a signal")
 			if (equals.areEqual(current, newValue)) return
 			current = newValue
-			publishPrimitiveChange()
+			publishChange()
 		}
 	override fun peekInt(): Int = current
 }
@@ -585,7 +605,7 @@ private class LongSignalNode(initial: Long, private val equals: LongEquality) : 
 			MetaThreads.assertMain("write a signal")
 			if (equals.areEqual(current, newValue)) return
 			current = newValue
-			publishPrimitiveChange()
+			publishChange()
 		}
 	override fun peekLong(): Long = current
 }
@@ -604,7 +624,7 @@ private class FloatSignalNode(initial: Float, private val equals: FloatEquality)
 			MetaThreads.assertMain("write a signal")
 			if (equals.areEqual(current, newValue)) return
 			current = newValue
-			publishPrimitiveChange()
+			publishChange()
 		}
 
 	override fun peekFloat(): Float = current
@@ -623,7 +643,7 @@ private class DoubleSignalNode(initial: Double, private val equals: DoubleEquali
 			MetaThreads.assertMain("write a signal")
 			if (equals.areEqual(current, newValue)) return
 			current = newValue
-			publishPrimitiveChange()
+			publishChange()
 		}
 	override fun peekDouble(): Double = current
 }
@@ -636,6 +656,7 @@ private class ComputedNode<T>(
 ) : ReactiveNode(), ReactiveValue<T> {
 	private var updating = false
 	private var evaluationFailed = false
+	private var checkedRevision = -1L
 	private var cached: Any? = UNSET
 
 	init {
@@ -666,11 +687,12 @@ private class ComputedNode<T>(
 	}
 
 	override fun updateIfNecessary() {
-		if (state == NodeState.CLEAN) return
+		if (state == NodeState.CLEAN && (observers.isNotEmpty() || checkedRevision == writeRevision)) return
 		if (updating) throw ReactiveCycleException("Reactive cycle detected while evaluating a computed value")
 		updating = true
 		try {
 			if (state == NodeState.DIRTY || anySourceChanged()) recompute() else state = NodeState.CLEAN
+			checkedRevision = writeRevision
 			evaluationFailed = false
 		} catch (failure: Throwable) {
 			state = NodeState.DIRTY

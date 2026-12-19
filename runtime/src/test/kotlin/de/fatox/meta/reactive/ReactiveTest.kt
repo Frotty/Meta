@@ -852,6 +852,50 @@ internal class ReactiveTest {
 	}
 
 	@Test
+	fun `a signal does not retain transient computed chains after the last scope closes`() {
+		val source = intSignal(1)
+		// Check the retaining edge directly so collection timing cannot make this test flaky.
+		val observers = source.javaClass.superclass.getDeclaredField("observers").apply { isAccessible = true }
+			.get(source) as List<*>
+		repeat(1000) {
+			val doubled = computed { source.intValue * 2 }
+			val derived = computed { doubled() + 1 }
+			val scope = ReactiveScope()
+			scope.effect { assertEquals(3, derived()) }
+			assertEquals(1, observers.size)
+			scope.dispose()
+			assertTrue(observers.isEmpty())
+			assertEquals(3, derived())
+			assertTrue(observers.isEmpty())
+		}
+	}
+
+	@Test
+	fun `dormant computations remain memoized and reconnect through a shared dependency`() {
+		val source = signal(2)
+		var computations = 0
+		val doubled = computed { computations++; source() * 2 }
+		val derived = computed { doubled() + 1 }
+		val first = effect { derived() }
+		var seen = 0
+		val second = effect { seen = doubled() }
+		first.dispose()
+		source.value = 3
+		assertEquals(6, seen)
+		second.dispose()
+		assertEquals(7, derived())
+		signal(0).value = 1 // an unrelated write cannot force another computation
+		assertEquals(7, derived())
+		assertEquals(2, computations)
+		source.value = 4
+		val next = effect { seen = derived() }
+		assertEquals(9, seen)
+		source.value = 5
+		assertEquals(11, seen)
+		next.dispose()
+	}
+
+	@Test
 	fun `same reactive value can feed several independent effects`() {
 		val s = signal(1)
 		var x = 0
