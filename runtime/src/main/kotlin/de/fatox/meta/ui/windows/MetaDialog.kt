@@ -9,6 +9,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Cell
 import com.badlogic.gdx.scenes.scene2d.ui.TextField
 import com.badlogic.gdx.scenes.scene2d.ui.Value
 import com.badlogic.gdx.utils.Align
+import de.fatox.meta.Cleanup
 import de.fatox.meta.api.extensions.onChange
 import de.fatox.meta.api.extensions.onClick
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
@@ -84,6 +85,18 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 		}
 	}
 
+	internal fun releaseCursorState() {
+		if (!ownsDialogCursor) return
+		ownsDialogCursor = false
+		uiControlHelper.releaseDialogCursor()
+	}
+
+	override fun setVisible(visible: Boolean) {
+		val changed = visible != isVisible
+		super.setVisible(visible)
+		if (changed && stage != null) uiManager.onDialogVisibilityChanged(this)
+	}
+
 	/** Release any exclusive inputs until [focusDialog] gives this dialog focus again. */
 	internal open fun suspendModalInput() {}
 
@@ -122,24 +135,22 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	 * are reset no matter how the dialog goes away. ([reactiveScope] is disposed by the base class right after this.)
 	 */
 	override fun onRemovedFromStage() {
-		try {
-			onHidden()
-		} finally {
-			if (ownsDialogCursor) {
-				ownsDialogCursor = false
-				uiControlHelper.releaseDialogCursor()
-			}
-			uiControlHelper.clearFocusIfInside(this)
-			uiManager.onDialogRemoved(this)
-		}
+		val cleanup = Cleanup()
+		cleanup { onHidden() }
+		cleanup { releaseCursorState() }
+		cleanup { uiControlHelper.clearFocusIfInside(this) }
+		cleanup { uiManager.onDialogRemoved(this) }
+		cleanup.rethrow()
 	}
 
 	override fun close() {
 		// Leave the modal layer immediately so the shared backdrop repositions/clears NOW, instead of lingering over
 		// this (about-to-be-invisible) dialog for the whole close fade-out. setStage(null) is still the catch-all for
 		// any other disposal path. onDialogRemoved is idempotent, so the later setStage call is a harmless no-op.
-		uiManager.onDialogRemoved(this)
-		super.close()
+		val cleanup = Cleanup()
+		cleanup { uiManager.onDialogRemoved(this) }
+		cleanup { super.close() }
+		cleanup.rethrow()
 	}
 
 	init {

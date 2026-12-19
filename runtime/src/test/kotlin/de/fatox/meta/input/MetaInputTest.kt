@@ -11,6 +11,7 @@ import de.fatox.meta.test.toastStage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -117,6 +118,24 @@ class MetaInputTest {
 		} finally {
 			selfRemoving.cancelRepeat()
 		}
+	}
+
+	@Test
+	fun `an exclusive owner closing with an exception cannot leak the release to the screen`() {
+		val events = ArrayList<String>()
+		input.addScreenKeyListener(Input.Keys.ENTER, 0, listener("confirm", events))
+		input.pushExclusiveProcessor(object : InputAdapter() {
+			override fun keyDown(keycode: Int): Boolean {
+				input.popExclusiveProcessor(this)
+				error("binding save failed")
+			}
+		})
+		assertFailsWith<IllegalStateException> { input.keyDown(Input.Keys.ENTER) }
+		input.keyUp(Input.Keys.ENTER)
+		assertEquals(emptyList(), events)
+		input.keyDown(Input.Keys.ENTER)
+		input.keyUp(Input.Keys.ENTER)
+		assertEquals(listOf("confirm"), events)
 	}
 
 	@Test

@@ -21,6 +21,7 @@ import de.fatox.meta.api.ui.UIManager
 import de.fatox.meta.api.ui.WindowConfig
 import de.fatox.meta.api.model.MetaAudioVideoData
 import de.fatox.meta.api.model.MetaAudioVideoState
+import de.fatox.meta.api.model.MetaDisplayTransition
 import de.fatox.meta.assets.MetaData
 import de.fatox.meta.concurrent.MetaJobs
 import de.fatox.meta.concurrent.MetaThreads
@@ -143,7 +144,7 @@ abstract class Meta(
 	open fun onFocusGained() = Unit
 
 	final override fun create() {
-		instance = this
+		instanceOrNull = this
 		// Claimed before anything else runs, so every later guard has an owner to compare against. This is the
 		// render thread: libGDX calls create() on it and calls render() on it forever after.
 		MetaThreads.claimMainThread()
@@ -171,6 +172,7 @@ abstract class Meta(
 			override fun onEvent() {
 				if (Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT)) {
 					Gdx.app.postRunnable {
+						if (instanceOrNull !== this@Meta) return@postRunnable
 						MetaAudioVideoState.update(applyDisplay = true) {
 							if (!fullscreen) captureWindowedBounds()
 							fullscreen = !fullscreen
@@ -202,16 +204,8 @@ abstract class Meta(
 	}
 
 	override fun dispose() {
-		var firstFailure: Throwable? = null
-		fun cleanup(action: () -> Unit) {
-			try {
-				action()
-			} catch (failure: Throwable) {
-				val previous = firstFailure
-				if (previous == null) firstFailure = failure
-				else if (failure !== previous) previous.addSuppressed(failure)
-			}
-		}
+		if (instanceOrNull !== this) return
+		val cleanup = Cleanup()
 		// Hide the active screen while it can still release its bindings, input and scoped jobs.
 		cleanup { super.dispose() }
 		cleanup { MetaJobs.shutdown() }
@@ -219,27 +213,25 @@ abstract class Meta(
 		cleanup { MetaControllerListener.endSession() }
 		cleanup { assetProvider.dispose() }
 		cleanup { MetaThreads.releaseMainThread() }
-		firstFailure?.let { throw it }
+		cleanup { MetaDisplayTransition.endSession() }
+		instanceOrNull = null
+		cleanup.rethrow()
 	}
 
 	@Suppress("unused")
 	companion object {
 		@JvmStatic
-		lateinit var instance: Meta
-			private set
+		val instance: Meta
+			get() = instanceOrNull ?: throw UninitializedPropertyAccessException("No Meta application is running")
 
 		/**
 		 * The running application, or null when there is none.
 		 *
-		 * A consuming game extends this class, so in a running game [instance] is always assigned. This exists for
-		 * the case where it is not: a unit test, which never boots an application. Engine code should not reach for
-		 * either accessor to find a service - platform handlers live in the injection graph precisely so that a
-		 * test can supply them. [canChangeScreen] is the one legitimate caller, because "no application" genuinely
-		 * means "nothing to throttle".
+		 * Platform callbacks can arrive before creation or after disposal. Resolve services through injection.
 		 */
 		@JvmStatic
-		val instanceOrNull: Meta?
-			get() = if (::instance.isInitialized) instance else null
+		var instanceOrNull: Meta? = null
+			private set
 
 		/**
 		 * Whether enough time has passed since the last screen change to make another.
@@ -262,12 +254,13 @@ abstract class Meta(
 		fun changeScreen(newScreen: Screen) {
 			if (!canChangeScreen()) return
 
-			instance.lastChange = TimeUtils.millis()
-			val oldScreen: Screen? = instance.getScreen()
+			val owner = instance
+			owner.lastChange = TimeUtils.millis()
+			val oldScreen: Screen? = owner.getScreen()
 			if (oldScreen != null && oldScreen::class != newScreen::class) {
-				instance.lastScreen = oldScreen
+				owner.lastScreen = oldScreen
 			}
-			Gdx.app.postRunnable { instance.setScreen(newScreen) }
+			Gdx.app.postRunnable { if (instanceOrNull === owner) owner.setScreen(newScreen) }
 		}
 
 		@JvmStatic

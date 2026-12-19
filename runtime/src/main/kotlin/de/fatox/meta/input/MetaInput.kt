@@ -147,9 +147,14 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		val exclusiveProcessor = exclusiveProcessor
 		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
 			// A rebind dialog closes inside keyDown. Its release must not confirm or dismiss the screen beneath it.
-			val consumed = exclusiveProcessor.keyDown(keycode)
-			if (consumed && physicalKeyboard && this.exclusiveProcessor !== exclusiveProcessor) {
-				capturedKeyboardKeys.add(keycode)
+			// A failed result subscriber can throw after the owner has already released its grab.
+			var consumed = true
+			try {
+				consumed = exclusiveProcessor.keyDown(keycode)
+			} finally {
+				if (consumed && physicalKeyboard && this.exclusiveProcessor !== exclusiveProcessor) {
+					capturedKeyboardKeys.add(keycode)
+				}
 			}
 			return false
 		}

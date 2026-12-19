@@ -20,6 +20,7 @@ import com.badlogic.gdx.utils.Disposable as GdxDisposable
 import com.badlogic.gdx.utils.ObjectMap
 import com.badlogic.gdx.utils.TimeUtils
 import com.badlogic.gdx.utils.Timer
+import de.fatox.meta.Cleanup
 import de.fatox.meta.ScreenConfig
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.NoWindowHandler
@@ -211,6 +212,20 @@ class MetaUiManager : UIManager {
 
 	override fun onDialogBottomOverlayChanged(dialog: MetaDialog) {
 		if (shownDialogs.contains(dialog)) modalRevision.updateInt { it + 1 }
+	}
+
+	override fun onDialogVisibilityChanged(dialog: MetaDialog) {
+		if (!shownDialogs.contains(dialog)) return
+		if (dialog.isVisible) {
+			dialog.captureCursorState()
+		} else {
+			dialog.releaseCursorState()
+			dialog.stage?.unfocus(dialog)
+			uiControlHelper.clearFocusIfInside(dialog)
+		}
+		// Exclusive input must move immediately, even when a binding hides the dialog inside a batch.
+		updateDialogFocus()
+		modalRevision.updateInt { it + 1 }
 	}
 
 	private fun updateBottomOverlay(overlay: Actor?) {
@@ -443,7 +458,8 @@ class MetaUiManager : UIManager {
 		log.debug { "Show dialog: ${windowConfig.nameOf(dialogClass)}" }
 		// Dialogs are just Window subtypes, so we show it as usual.
 		return showWindow(dialogClass).apply {
-			if (!preventShowWindow) {
+			if (preventShowWindow) return@apply
+			try {
 				// A press/drag that began behind the modal must not complete through it after the dialog appears.
 				uiRenderer.cancelTouchFocus()
 				// A covered rebind prompt still owns its captures legitimately. Suspend both before
@@ -470,6 +486,11 @@ class MetaUiManager : UIManager {
 				updateDialogFocus()
 				show()
 				modalRevision.updateInt { it + 1 }
+			} catch (failure: Throwable) {
+				// show() can fail after taking input from the previous dialog. Unwind like a normal close.
+				val cleanup = Cleanup(failure)
+				cleanup { remove() }
+				throw failure
 			}
 		}
 	}
@@ -1157,21 +1178,35 @@ class MetaUiManager : UIManager {
 		const val DOCK_HINT_HEIGHT = 112f
 	}
 
+	private var disposed = false
+
 	override fun dispose() {
-		backdropEffect.dispose()
-		if (topDialog != null) uiControlHelper.setModalFocus(null, contentTable)
+		if (disposed) return
+		disposed = true
+		val cleanup = Cleanup()
+		cleanup { backdropEffect.dispose() }
+		// Closing the top prompt during shutdown must not reactivate input on the next one.
+		shownDialogs.clear()
+		if (topDialog != null) {
+			cleanup { topDialog?.suspendModalInput() }
+			cleanup { uiControlHelper.setModalFocus(null, contentTable) }
+		}
+		topDialog = null
 		flushPendingSavesTask.cancel()
-		flushPendingSaves() // don't lose a trailing save that was still in flight
-		while (displayedWindows.notEmpty()) displayedWindows.pop().remove()
+		cleanup { flushPendingSaves() }
+		while (displayedWindows.notEmpty()) {
+			val window = displayedWindows.pop()
+			cleanup { window.remove() }
+		}
 		dockEntryCache.clear()
-		removeAllDockDividers()
+		cleanup { removeAllDockDividers() }
 		dockDividerCache.clear()
 		dockDividers.clear()
 		leftDockedWindows.clear()
 		rightDockedWindows.clear()
-		clearDockIndicators()
-		windowConfig.disposeCachedWindows()
-		releaseAllWindowIsolations()
+		cleanup { clearDockIndicators() }
+		cleanup { windowConfig.disposeCachedWindows() }
+		cleanup { releaseAllWindowIsolations() }
 		concealedWindows.forEachEntryReentrant { window, state ->
 			if (window is MetaWindow) window.setManagerConcealed(false)
 			else {
@@ -1180,16 +1215,15 @@ class MetaUiManager : UIManager {
 			}
 		}
 		concealedWindows.clear()
-		shownDialogs.clear()
 		screenBottomOverlay = null
 		displayedBottomOverlay = null
-		bottomOverlayLayer.clearChildren()
-		bottomOverlayLayer.remove()
-		topDialog = null
-		backdrop.remove()
-		contentTable.remove()
-		uiRenderer.dispose()
-		whitePixelTexture.dispose()
+		cleanup { bottomOverlayLayer.clearChildren() }
+		cleanup { bottomOverlayLayer.remove() }
+		cleanup { backdrop.remove() }
+		cleanup { contentTable.remove() }
+		cleanup { uiRenderer.dispose() }
+		cleanup { whitePixelTexture.dispose() }
+		cleanup.rethrow()
 	}
 
 	init {

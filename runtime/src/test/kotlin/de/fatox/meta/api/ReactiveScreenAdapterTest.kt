@@ -9,6 +9,26 @@ import kotlin.test.assertTrue
 
 internal class ReactiveScreenAdapterTest {
 	@Test
+	fun `dispose during hide cannot run the hide hook twice`() {
+		val events = mutableListOf<String>()
+		val screen = object : ReactiveScreenAdapter() {
+			override fun onShown() {
+				reactiveScope.effect { onCleanup { events.add("scope") } }
+			}
+
+			override fun onHidden() {
+				events.add("hidden")
+				dispose()
+			}
+
+			override fun onDisposed() { events.add("disposed") }
+		}
+		screen.show()
+		screen.hide()
+		assertEquals(listOf("hidden", "scope", "disposed"), events)
+	}
+
+	@Test
 	fun `screen bindings are disposed on hide and recreated on show`() {
 		val source = signal(0)
 		val screen = TestScreen(source)
