@@ -716,7 +716,11 @@ private class ComputedNode<T>(
 		frame = evaluating.size
 		evaluating.addLast(this)
 		try {
-			if (state == NodeState.DIRTY || anySourceChanged()) recompute() else state = NodeState.CLEAN
+			// A source's equality callback can change an earlier input during validation.
+			// Recompute from the committed inputs instead of caching a now-stale check.
+			val revision = writeRevision
+			if (state == NodeState.DIRTY || anySourceChanged() || revision != writeRevision) recompute()
+			else state = NodeState.CLEAN
 			failure = null
 		} catch (error: Throwable) {
 			state = NodeState.DIRTY

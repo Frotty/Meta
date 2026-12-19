@@ -8,6 +8,35 @@ import kotlin.test.assertTrue
 
 internal class ReactivePropagationTest {
 	@Test
+	fun `a comparison that breaks a cycle updates a selector checked earlier in the same pass`() {
+		val follow = booleanSignal(true)
+		val tick = intSignal(0)
+		val parity = computed<Int>(equals = { old, next ->
+			follow.booleanValue = false
+			old == next
+		}) { tick.intValue % 2 }
+		val selector = computed {
+			val enabled = follow.booleanValue
+			parity()
+			enabled
+		}
+		lateinit var last: ReactiveValue<Int>
+		val first = computed { if (selector()) last() else 7 }
+		last = computed { first() + 1 }
+		val seen = mutableListOf<Int?>()
+		val survivor = effect {
+			seen.add(try { last() } catch (_: ReactiveCycleException) { null })
+		}
+		try {
+			tick.intValue = 2
+			assertEquals(listOf(null, 8), seen)
+			assertEquals(8, last())
+		} finally {
+			survivor.dispose()
+		}
+	}
+
+	@Test
 	fun `an effect requeued during comparison sees changes exactly once in either read order`() {
 		for (readCounterFirst in listOf(false, true)) checkReentrantComparison(readCounterFirst)
 	}
