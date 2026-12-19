@@ -20,7 +20,11 @@ import kotlin.reflect.KClass
 
 /** Class tokens are lookup keys only. Never resolve a class, constructor or field by a name from disk. */
 internal class MetaDataFormats(private val allowLegacy: Boolean) {
-	class Format<T : Any>(val serializer: KSerializer<T>, val defaults: () -> T) {
+	class Format<T : Any>(
+		val serializer: KSerializer<T>,
+		val defaults: () -> T,
+		private val migrate: ((JsonValue) -> Unit)?,
+	) {
 		fun decode(text: String, legacySyntax: Boolean): T {
 			try {
 				return Json.decodeFromString(serializer, text)
@@ -29,6 +33,7 @@ internal class MetaDataFormats(private val allowLegacy: Boolean) {
 				// Old libGDX minimal JSON allowed unquoted keys and values. Normalize the syntax
 				// with its tree parser, without handing class selection back to Json.fromJson.
 				val tree = JsonReader().parse(text)
+				migrate?.invoke(tree)
 				restoreLegacyStrings(tree, serializer.descriptor)
 				return Json.decodeFromString(serializer, tree.toJson(JsonWriter.OutputType.json))
 			}
@@ -67,9 +72,14 @@ internal class MetaDataFormats(private val allowLegacy: Boolean) {
 		register(MetaUiControllerBindingProfile::class, MetaUiControllerBindingProfile.serializer(), ::MetaUiControllerBindingProfile)
 	}
 
-	fun <T : Any> register(type: KClass<T>, serializer: KSerializer<T>, defaults: () -> T) {
+	fun <T : Any> register(
+		type: KClass<T>,
+		serializer: KSerializer<T>,
+		defaults: () -> T,
+		migrate: ((JsonValue) -> Unit)? = null,
+	) {
 		check(type !in formats) { "A serializer is already registered for $type" }
-		formats[type] = Format(serializer, defaults)
+		formats[type] = Format(serializer, defaults, migrate)
 	}
 
 	@Suppress("UNCHECKED_CAST")

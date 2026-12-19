@@ -103,6 +103,57 @@ class MetaDataFormatsTest {
 
 	private fun aes() = KeyGenerator.getInstance("AES").apply { init(128) }.generateKey()
 
+	@Serializable @SerialName("game.links")
+	private data class Links(val links: Map<String, List<String>> = emptyMap())
+
+	@Test
+	fun `migrate a legacy map only on decode failure and never rewrite on read`() {
+		val key = MetaDataKey<Links>("links")
+		val file = root.child(key.name)
+		val old = """{links:{class:old.Map,world:[001,1e2,hello]}}"""
+		file.writeString(old, false)
+		var attempts = 0
+		fun open() = MetaData.strict(root).apply {
+			registerMigrating(Links::class, Links.serializer(), { tree ->
+				attempts++
+				val map = tree.get("links")
+				if (map?.getString("class", null) == "old.Map") map.remove("class")
+			}, ::Links)
+		}
+		val store = open()
+		val expected = Links(mapOf("world" to listOf("001", "1e2", "hello")))
+		assertEquals(expected, store[key])
+		assertEquals(old, file.readString())
+		assertTrue(store.trySave(key, expected))
+		assertFalse("old.Map" in file.readString())
+		assertEquals(expected, open()[key])
+		assertEquals(1, attempts)
+	}
+
+	@Test
+	fun `strict rollback and failed migration protect originals until a successful reread`() {
+		val key = MetaDataKey<A>("game")
+		val file = root.child(key.name)
+		val store = MetaData.strict(root).apply {
+			registerMigrating(A::class, A.serializer(), { require(!it.has("unsupported")) }) { A(0) }
+		}
+		for (original in listOf("""{"score":7,"token":"future"}""", "{unsupported:1}", "{score:")) {
+			file.writeString(original, false)
+			assertIs<StoredValue.Unreadable>(store.read(key))
+			assertEquals(A(0), store.getOrCreate(key, A::class))
+			assertFalse(store.trySave(key, A(42)))
+			assertEquals(original, file.readString())
+			assertEquals(1, directory.listFiles()!!.size)
+		}
+		file.writeString("{score:12}", false)
+		assertEquals(A(12), store[key])
+		assertTrue(store.trySave(key, A(13)))
+		assertEquals("""{"score":13}""", file.readString())
+		assertFailsWith<IllegalArgumentException> {
+			MetaData.encrypted(root, aes()).registerMigrating(A::class, A.serializer(), {}) { A(0) }
+		}
+	}
+
 	@Test
 	fun `authenticated data stays readable after a class and property rename`() {
 		val secret = aes()

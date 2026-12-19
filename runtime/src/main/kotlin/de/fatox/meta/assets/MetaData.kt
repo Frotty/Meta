@@ -3,6 +3,7 @@ package de.fatox.meta.assets
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.files.FileHandle
 import com.badlogic.gdx.utils.Json
+import com.badlogic.gdx.utils.JsonValue
 import com.badlogic.gdx.utils.JsonWriter
 import com.badlogic.gdx.utils.GdxRuntimeException
 import com.badlogic.gdx.utils.ObjectMap
@@ -43,7 +44,7 @@ private val log = MetaLoggerFactory.logger {}
  */
 class MetaData private constructor(
 	root: FileHandle?,
-	allowLegacy: Boolean,
+	private val allowLegacy: Boolean,
 	private val encryption: MetaDataEncryption?,
 ) {
 	/** Existing game types retain the libGDX fallback until they register a serializer. */
@@ -55,6 +56,22 @@ class MetaData private constructor(
 	/** Supply a generated serializer and a direct default factory at startup, before using this type. */
 	fun <T : Any> register(type: KClass<T>, serializer: KSerializer<T>, defaults: () -> T) {
 		formats.register(type, serializer, defaults)
+	}
+
+	/**
+	 * Like [register], with a one-way migration for historical plaintext JSON. Only invoked when
+	 * the generated decoder rejects the original data. Edit recognized legacy shapes in memory,
+	 * leaving unknown fields alone. The serializer validates the result before it can be used.
+	 * Reading never writes the migrated value back. A later explicit save uses the current schema.
+	 */
+	fun <T : Any> registerMigrating(
+		type: KClass<T>,
+		serializer: KSerializer<T>,
+		migrate: (JsonValue) -> Unit,
+		defaults: () -> T,
+	) {
+		require(encryption == null) { "Legacy JSON migrations require a plaintext store" }
+		formats.register(type, serializer, defaults, migrate)
 	}
 
 	internal class CacheObj<T : Any>(var obj: T, var created: Long)
@@ -613,6 +630,14 @@ class MetaData private constructor(
 				unreadable.add(cacheId)
 				return StoredValue.Unreadable(IOException("Unable to decode authenticated metadata"))
 			}
+			// A strict reader cannot tell a newer schema from a rejected migration. Keep the
+			// original at its key and block autosaves until a compatible reader succeeds.
+			if (!allowLegacy) {
+				jsonCache.remove(cacheId)
+				unreadable.add(cacheId)
+				log.error("Could not decode $key, preserving stored bytes", failure)
+				return StoredValue.Unreadable(failure)
+			}
 			// The bytes were read and are not a value of this type: truncated by a kill during a save, damaged on
 			// disk, or written by a build whose class shape no longer matches.
 			val kept = quarantine(handle, storedAt)
@@ -727,7 +752,7 @@ class MetaData private constructor(
 		storedAt(getCachedHandle(name, fileHandle)) != null
 
 	companion object {
-		/** A store that refuses types without an explicit serializer and constructor. */
+		/** Requires registered codecs. Failed decodes preserve the original file and block overwrites. */
 		fun strict(root: FileHandle? = null): MetaData = MetaData(root, false, null)
 
 		/**
