@@ -9,6 +9,55 @@ import kotlin.test.assertTrue
 
 internal class ReactiveLifetimeTest {
 	@Test
+	fun `refreshing a shared input preserves cancellation order upstream of an unchanged projection`() {
+		val source = intSignal(0)
+		val tick = intSignal(0)
+		val projected = computed { source.intValue }
+		val scope = ReactiveScope()
+		val shown = mutableListOf<Int>()
+		try {
+			val view = scope.effect {
+				tick.intValue
+				tick.intValue // A repeated read must not discard the next dependency either.
+				shown.add(projected())
+			}
+			scope.effect { tick.intValue }
+			scope.effect { if (source.intValue == 1) view.dispose() }
+
+			// The close handler is the newest reader of source. Refreshing the view through
+			// tick must not re-register the projection ahead of that handler.
+			tick.intValue = 1
+			source.intValue = 1
+			assertEquals(listOf(0, 0), shown)
+			assertNoObservers(projected)
+		} finally {
+			scope.dispose()
+		}
+	}
+
+	@Test
+	fun `a failed refresh drops the unread dependencies while retaining the ones it visited`() {
+		val first = intSignal(0)
+		val second = intSignal(0)
+		val remaining = computed { second.intValue }
+		val failure = IllegalStateException("failed after first read")
+		val seen = mutableListOf<Int>()
+		val binding = effect {
+			if (first.intValue == 1) throw failure
+			seen.add(remaining())
+		}
+		try {
+			assertSame(failure, assertFailsWith<IllegalStateException> { first.intValue = 1 })
+			assertNoObservers(second)
+			second.intValue = 2
+			first.intValue = 3
+			assertEquals(listOf(0, 2), seen)
+		} finally {
+			binding.dispose()
+		}
+	}
+
+	@Test
 	fun `disposing the owner while checking its second input stops validation immediately`() {
 		val source = intSignal(0)
 		val other = signal("label")

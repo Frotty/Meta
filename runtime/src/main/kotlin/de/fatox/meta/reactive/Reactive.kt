@@ -446,7 +446,22 @@ private abstract class ReactiveNode {
 	/** Subscribe the running observer (if any) to this source. */
 	fun trackRead() {
 		val obs = currentObserver ?: return
-		if (obs === this || obs.disposed || obs.sources.contains(this)) return
+		if (obs === this || obs.disposed) return
+		// During a run the recorded versions count the inputs read so far. Reuse an
+		// unchanged prefix instead of detaching and reattaching a whole computed chain.
+		val index = obs.sourceVersions.size
+		if (index < obs.sources.size && obs.sources[index] === this) {
+			// A shared source notifies its most recently subscribed reader first.
+			// Preserve that order without disturbing the rest of the dependency chain.
+			if (observers.size > 1 && obs.isLive) {
+				observers.remove(obs)
+				observers.add(obs)
+			}
+			obs.sourceVersions.add(version)
+			return
+		}
+		for (i in 0 until index) if (obs.sources[i] === this) return
+		obs.discardUnusedSources()
 		obs.sources.add(this)
 		obs.sourceVersions.add(version)
 		if (obs.isLive) addObserver(obs)
@@ -493,12 +508,12 @@ private abstract class ReactiveObserver : ReactiveNode() {
 	// letting long-lived signals keep every transient computed that ever read them.
 	val isLive: Boolean get() = this is EffectNode || observers.isNotEmpty()
 
-	fun clearSources() {
-		if (isLive) {
-			for (i in sources.indices) sources[i].removeObserver(this)
+	fun discardUnusedSources() {
+		// A branch change or a throw can end a run before it visits the old suffix.
+		while (sources.size > sourceVersions.size) {
+			val source = sources.removeAt(sources.lastIndex)
+			if (isLive) source.removeObserver(this)
 		}
-		sources.clear()
-		sourceVersions.clear()
 	}
 
 	fun markStale(newState: NodeState) {
@@ -526,14 +541,15 @@ private abstract class ReactiveObserver : ReactiveNode() {
 		return false
 	}
 
-	protected fun runTracked(body: () -> Unit) {
-		clearSources()
+	protected fun <T> runTracked(body: () -> T): T {
+		sourceVersions.clear()
 		val prev = currentObserver
 		currentObserver = this
 		try {
-			body()
+			return body()
 		} finally {
 			currentObserver = prev
+			discardUnusedSources()
 		}
 	}
 }
@@ -692,7 +708,8 @@ private class ComputedNode<T>(
 		fun visit(node: ReactiveNode) {
 			if (!visited.add(node)) return
 			if (node is ComputedNode<*>) {
-				for (i in node.sources.indices) visit(node.sources[i])
+				// An active computation may still hold old sources it hasn't read this time.
+				for (i in 0 until node.sourceVersions.size) visit(node.sources[i])
 			} else {
 				node.trackRead()
 			}
@@ -735,16 +752,7 @@ private class ComputedNode<T>(
 	}
 
 	private fun recompute() {
-		// Inlined runTracked: capturing the result through a lambda would allocate a closure + ref per recompute.
-		clearSources()
-		val prev = currentObserver
-		currentObserver = this
-		val next: T
-		try {
-			next = compute()
-		} finally {
-			currentObserver = prev
-		}
+		val next = runTracked(compute)
 		@Suppress("UNCHECKED_CAST")
 		if (cached === UNSET || !equals(cached as T, next)) {
 			cached = next
@@ -841,7 +849,8 @@ private class EffectNode(private val run: () -> Unit, private val name: String?)
 		try {
 			runCleanups()
 		} finally {
-			clearSources()
+			sourceVersions.clear()
+			discardUnusedSources()
 			if (queued) {
 				queued = false
 				pendingEffects.remove(this)

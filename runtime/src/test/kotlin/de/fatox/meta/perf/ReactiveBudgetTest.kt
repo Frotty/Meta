@@ -1,8 +1,11 @@
 package de.fatox.meta.perf
 
 import de.fatox.meta.reactive.BooleanSignal
+import de.fatox.meta.reactive.ReactiveScope
+import de.fatox.meta.reactive.booleanSignal
 import de.fatox.meta.reactive.computed
 import de.fatox.meta.reactive.effect
+import de.fatox.meta.reactive.intSignal
 import de.fatox.meta.reactive.observerList
 import de.fatox.meta.test.AllocationProbe
 import de.fatox.meta.ui.responsive.MetaResponsiveQuery
@@ -12,6 +15,32 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class ReactiveBudgetTest {
+	@Test
+	fun `a warmed diamond with a reentrant write delivers every change without allocating`() {
+		assumeTrue(AllocationProbe.isSupported)
+		val score = intSignal(1000)
+		val odd = computed { score.intValue and 1 == 1 }
+		val high = computed { score.intValue > 1000 }
+		val unlocked = computed { odd() and high() } // Read both branches on every update.
+		val enabled = booleanSignal(false)
+		val scope = ReactiveScope()
+		var deliveries = 0
+		try {
+			scope.effect { enabled.booleanValue = unlocked() }
+			scope.subscribe(enabled) { deliveries++ }
+			val warmup = 300
+			val iterations = 50
+			val bytes = AllocationProbe.measure(warmup, iterations) {
+				score.intValue = 1001
+				score.intValue = 1000
+			}
+			assertEquals(2 * (warmup + iterations), deliveries)
+			assertEquals(0L, bytes)
+		} finally {
+			scope.dispose()
+		}
+	}
+
 	@Test
 	fun `resizing after view churn keeps a single active query and allocates nothing`() {
 		assumeTrue(AllocationProbe.isSupported)
