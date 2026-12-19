@@ -31,6 +31,24 @@ class MetaDataFormatsTest {
 	)
 
 	@Test
+	fun `legacy profile identifiers keep their spelling and numeric settings remain numbers`() {
+		val legacy = Json()
+		for (name in listOf("001", "123", "1e2", "-90", "Main")) {
+			val expected = MetaAudioVideoData(profile = name, maxFps = 240)
+			val file = root.child("slot")
+			file.writeString(legacy.toJson(expected), false)
+			val store = MetaData.strict(root)
+			val migrated = store[slot]
+			assertEquals(expected, migrated)
+			assertFalse(root.child("slot.corrupt").exists())
+			store.save(slot, migrated)
+			assertTrue("\"profile\":\"$name\"" in file.readString())
+			assertTrue("\"maxFps\":240" in file.readString())
+			assertEquals(expected, MetaData.strict(root)[slot])
+		}
+	}
+
+	@Test
 	fun `old minimal files and new standard files work in both directions`() {
 		val legacy = Json()
 		val store = MetaData.strict(root)
