@@ -201,6 +201,9 @@ interface UIManager : Disposable {
 	/** Notifies the manager that a dialog has been detached from the stage, so it can release the shared backdrop. */
 	fun onDialogRemoved(dialog: MetaDialog)
 
+	/** A dialog can be hidden without leaving the stage. Re-evaluate modal input and the backdrop. */
+	fun onDialogVisibilityChanged(dialog: MetaDialog) = Unit
+
 	/** Shows a transient toast notification that always renders above windows, dialogs and the modal backdrop. */
 	fun showToast(message: String, duration: Float = DEFAULT_TOAST_SECONDS)
 

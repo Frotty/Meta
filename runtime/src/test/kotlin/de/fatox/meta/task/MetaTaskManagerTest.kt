@@ -1,5 +1,7 @@
 package de.fatox.meta.task
 
+import de.fatox.meta.reactive.signal
+import de.fatox.meta.reactive.subscribe
 import org.junit.jupiter.api.TestInstance
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +13,32 @@ import kotlin.test.assertTrue
 internal class MetaTaskManagerTest {
 	private val taskManager: MetaTaskManager = MetaTaskManager()
 	private val state: MutableList<String> = mutableListOf()
+
+	@Test
+	fun `throwing model subscribers cannot separate an edit from its history`() {
+		val edited = signal(false)
+		val task = object : MetaTask("toggle") {
+			override fun execute() { edited.value = true }
+			override fun undo() { edited.value = false }
+		}
+		val subscription = edited.subscribe {
+			assertEquals(edited.peek(), taskManager.canUndo.value)
+			assertEquals(!edited.peek(), taskManager.canRedo.value)
+			error("view failed")
+		}
+		try {
+			assertFailsWith<IllegalStateException> { taskManager.runTask(task) }
+			assertTrue(edited.value)
+			assertFailsWith<IllegalStateException> { taskManager.undoLastTask() }
+			assertFalse(edited.value)
+			assertFailsWith<IllegalStateException> { taskManager.redoNextTask() }
+			assertTrue(edited.value)
+		} finally {
+			subscription.dispose()
+		}
+		taskManager.undoLastTask()
+		assertFalse(edited.value)
+	}
 
 	@Test
 	fun `execute 1 Task successfully`() {

@@ -32,6 +32,7 @@ import de.fatox.meta.reactive.signal
 import de.fatox.meta.ui.components.MetaFileChooser
 import de.fatox.meta.ui.components.MetaTooltip
 import de.fatox.meta.ui.components.updateMetaScrollFocus
+import de.fatox.meta.ui.windows.MetaWindow
 import kotlin.math.abs
 
 private val log = MetaLoggerFactory.logger {}
@@ -292,6 +293,8 @@ class MetaUIRenderer : UIRenderer {
 			toastManager.toFront()
 			MetaTooltip.bringVisibleToFront()
 		} catch (e: Exception) {
+			// A failed onShown must reach the manager before it registers or persists the window.
+			if (actor is MetaWindow) throw e
 			log.error(e) { "Failed to add actor: $actor!" }
 		}
 	}

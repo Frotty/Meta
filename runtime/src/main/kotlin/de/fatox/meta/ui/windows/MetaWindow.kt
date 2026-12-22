@@ -17,6 +17,7 @@ import com.badlogic.gdx.scenes.scene2d.ui.Window
 import com.badlogic.gdx.scenes.scene2d.utils.Drawable
 import com.badlogic.gdx.scenes.scene2d.utils.Layout
 import com.badlogic.gdx.utils.Align
+import de.fatox.meta.Cleanup
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.onChange
 import de.fatox.meta.api.graphics.FontProvider
@@ -524,16 +525,21 @@ abstract class MetaWindow(
 		}
 		super.setStage(stage)
 		if (stage != null && !wasOnStage) {
-			fitStaticSurfaceToContent(stage.width, stage.height)
-			refreshFontsIfStale()
-			if (reactiveScope.isDisposed) reactiveScope = ReactiveScope()
-			onShown()
-		} else if (wasOnStage && stage == null) {
 			try {
-				onRemovedFromStage()
-			} finally {
-				reactiveScope.dispose()
+				fitStaticSurfaceToContent(stage.width, stage.height)
+				refreshFontsIfStale()
+				if (reactiveScope.isDisposed) reactiveScope = ReactiveScope()
+				onShown()
+			} catch (failure: Throwable) {
+				// Scene2D has already set the parent. Detach to unwind partially installed bindings and input.
+				Cleanup(failure).invoke { remove() }
+				throw failure
 			}
+		} else if (wasOnStage && stage == null) {
+			val cleanup = Cleanup()
+			cleanup { onRemovedFromStage() }
+			cleanup { reactiveScope.dispose() }
+			cleanup.rethrow()
 		}
 	}
 
