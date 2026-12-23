@@ -198,6 +198,7 @@ abstract class Meta(
 	override fun render() {
 		MetaJobs.drainCompletions()
 		super.render()
+		soundHandler.update()
 		// After the frame, so the tally covers exactly one frame's transform accesses. Without this it accumulates
 		// for the life of the application and eventually reports ordinary gameplay as a bulk loop.
 		MetaEntityWorld.endFrame()

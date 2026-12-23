@@ -146,6 +146,7 @@ class MetaSoundCluster(
 	private var currentPan = 0f
 	private var currentVolume = 0f
 	private var started = false
+	private var muffled = false
 	private var pendingStart: Timer.Task? = null
 	val centroidLerp = centroid.cpy()
 
@@ -202,6 +203,12 @@ class MetaSoundCluster(
 			return
 		}
 		definition.sound.setPan(handleId, MathUtils.clamp(currentPan, -1f, 1f), MathUtils.clamp(currentVolume, 0f, 1f))
+		if (MetaSoundMuffling.strength > 0f || muffled) {
+			val distance = MetaSoundMuffling.normalizedDistance(listenerPos.dst2(centroidLerp), definition.audibleRange2)
+			val amount = MetaSoundMuffling.amount(distance)
+			soundHandler.muffle(definition.sound, handleId, amount)
+			muffled = amount > 0f
+		}
 	}
 
 	fun updateCentroid() {
@@ -242,6 +249,7 @@ class MetaSoundCluster(
 		if (!started) return
 		definition.sound.stop(handleId)
 		started = false
+		muffled = false
 		handleId = -1L
 		currentVolume = 0f
 	}

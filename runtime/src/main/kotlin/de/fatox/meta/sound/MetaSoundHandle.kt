@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.utils.TimeUtils
+import de.fatox.meta.api.SoundHandler
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
@@ -34,6 +35,10 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	// Fading out
 	private var isFadingOut = false
 	internal var updatesPosition = false
+
+	/** Muffling was applied, so it has to be taken off again even after the game switches muffling off. */
+	internal var muffled = false
+		private set
 
 	// For 2D positioning
 	var soundPos: Vector2 = Vector2.Zero.cpy()
@@ -150,6 +155,14 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 
 		// Update the pan and volume to the actual sound instance.
 		playbackSound?.setPan(handleId, currentPan, currentVolume)
+	}
+
+	internal fun updateMuffling(soundHandler: SoundHandler, listenerPos: Vector2) {
+		val sound = playbackSound ?: return
+		val distance = MetaSoundMuffling.normalizedDistance(listenerPos.dst2(soundPos), definition.audibleRange2)
+		val amount = MetaSoundMuffling.amount(distance)
+		soundHandler.muffle(sound, handleId, amount)
+		muffled = amount > 0f
 	}
 
 	/**

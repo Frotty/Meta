@@ -10,6 +10,7 @@ import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.ObjectMap
 import com.badlogic.gdx.utils.TimeUtils
 import de.fatox.meta.api.AssetProvider
+import de.fatox.meta.api.SoundHandler
 import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.api.extensions.getOrPut
@@ -153,6 +154,7 @@ class MetaSoundPlayer {
 				else
 					sound.play(mappedVolume, pitch, mappedPan)
 				soundHandle.setPlayback(sound, id, mappedVolume, mappedPan)
+				if (MetaSoundMuffling.strength > 0f) soundHandle.updateMuffling(soundHandler, listenerPos)
 				dynamicHandles.add(soundHandle)
 			} else {
 				// Non-positional playback must scale by the definition's own volume too, same as the positional
@@ -169,6 +171,8 @@ class MetaSoundPlayer {
 				else
 					sound.play(globalVolume, 1f, 0f)
 				soundHandle.setPlayback(sound, id, globalVolume, 0f)
+				// The recycled source may still carry the muffling of a distant sound that just ended.
+				if (MetaSoundMuffling.strength > 0f && id != -1L) soundHandler.muffle(sound, id, 0f)
 			}
 			if (!soundHandle.loops && soundHandle.isPlaying) playback.lastOneShotAt = soundHandle.playbackStartedAt
 		}
@@ -208,6 +212,7 @@ class MetaSoundPlayer {
 	 * Update dynamic (positional) sounds each frame.
 	 */
 	fun updateDynamicSounds(listenerPos: Vector2, delta: Float) {
+		var handler: SoundHandler? = null
 		for (i in dynamicHandles.size - 1 downTo 0) {
 			val soundHandle = dynamicHandles[i]
 			if (soundHandle.isDone) {
@@ -217,6 +222,9 @@ class MetaSoundPlayer {
 				// If handle just finished fade-out during update, remove it.
 				if (soundHandle.isDone) {
 					dynamicHandles.removeIndex(i)
+				} else if (MetaSoundMuffling.strength > 0f || soundHandle.muffled) {
+					val active = handler ?: soundHandler.also { handler = it }
+					soundHandle.updateMuffling(active, listenerPos)
 				}
 			}
 		}
