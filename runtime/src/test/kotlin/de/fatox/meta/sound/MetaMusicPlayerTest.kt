@@ -10,6 +10,7 @@ import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.model.MetaAudioVideoData
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.global
+import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.test.GdxTestEnvironment
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
@@ -46,12 +47,11 @@ class MetaMusicPlayerTest {
 		val queued = RecordingMusic().also { provider.tracks["queued.mp3"] = it }
 		val immediate = RecordingMusic().also { provider.tracks["now.mp3"] = it }
 		val player = MetaMusicPlayer()
-		val tick = MetaMusicPlayer::class.java.getDeclaredMethod("updateMusic").apply { isAccessible = true }
 		try {
 			player.playMusic("music/menu.mp3")
 			player.playMusic("queued.mp3")
 			player.playMusic("now.mp3", now = true)
-			tick.invoke(player)
+			player.update(0.1f)
 			assertTrue(immediate.playing)
 			assertEquals(0, queued.playCount)
 		} finally {
@@ -152,12 +152,11 @@ class MetaMusicPlayerTest {
 		global(clear = true) { singleton<AssetProvider> { provider } }
 		val previousSettings = MetaAudioVideoState.current()
 		val player = MetaMusicPlayer()
-		val tick = MetaMusicPlayer::class.java.getDeclaredMethod("updateMusic").apply { isAccessible = true }
 
 		try {
 			MetaAudioVideoState.initialize(MetaAudioVideoData(masterVolume = 1f, musicVolume = 0.5f))
 			player.playMusic("music/menu.mp3")
-			repeat(5) { tick.invoke(player) }
+			repeat(5) { player.update(0.1f) }
 			assertEquals(0.5f, provider.music.getVolume())
 
 			MetaAudioVideoState.update(persist = false) { soundVolume = 0.1f }
@@ -165,21 +164,135 @@ class MetaMusicPlayerTest {
 			assertEquals(0.5f, provider.music.getVolume())
 
 			MetaAudioVideoState.update(persist = false) { masterVolume = 0.01f }
-			tick.invoke(player)
+			player.update(0.1f)
 			assertEquals(0.005f, provider.music.getVolume())
 
 			MetaAudioVideoState.update(persist = false) { musicVolume = 0f }
-			tick.invoke(player)
+			player.update(0.1f)
 			assertEquals(0f, provider.music.getVolume())
 
 			MetaAudioVideoState.update(persist = false) {
 				masterVolume = 1f
 				musicVolume = 0.25f
 			 }
-			tick.invoke(player)
+			player.update(0.1f)
 			assertEquals(0.25f, provider.music.getVolume())
 			assertTrue(player.isMusicPlaying)
 			assertEquals(1, provider.music.playCount)
+		} finally {
+			player.dispose()
+			MetaAudioVideoState.initialize(previousSettings)
+		}
+	}
+
+	@Test
+	fun `changing tracks overlaps them at constant power without audible steps`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		assertEquals(1f, old.getVolume())
+
+		player.playMusic("new.mp3", now = true)
+		assertTrue(old.playing && new.playing)
+		var last = new.getVolume()
+		var largestStep = 0f
+		repeat(59) {
+			player.update(FRAME)
+			assertTrue(old.playing)
+			assertEquals(1f, old.getVolume() * old.getVolume() + new.getVolume() * new.getVolume(), 0.001f)
+			largestStep = maxOf(largestStep, new.getVolume() - last)
+			last = new.getVolume()
+		}
+		assertTrue(largestStep < 0.03f, "Volume jumped by $largestStep in one frame")
+		repeat(3) { player.update(FRAME) }
+		assertFalse(old.playing)
+		assertEquals(1f, new.getVolume())
+	}
+
+	@Test
+	fun `a queued track overlaps the one it replaces`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		player.playMusic("new.mp3")
+		assertFalse(new.playing)
+		player.update(FRAME)
+		assertTrue(old.playing && new.playing)
+	}
+
+	@Test
+	fun `switching music off fades the track out before stopping it`() = withTracks { player, old, _ ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		player.setMusicEnabled(false)
+		assertFalse(player.isMusicPlaying)
+		repeat(15) { player.update(FRAME) }
+		assertTrue(old.playing)
+		assertTrue(old.getVolume() in 0.5f..0.9f)
+		repeat(20) { player.update(FRAME) }
+		assertFalse(old.playing)
+	}
+
+	@Test
+	fun `stopping a track overlaps it with the next one from the pool`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		(inject<AssetProvider>() as RecordingAssetProvider).loaded = true
+		player.addMusicToPool("new.mp3")
+		player.stopMusic()
+		player.update(FRAME)
+		assertTrue(old.playing && new.playing)
+		repeat(70) { player.update(FRAME) }
+		assertFalse(old.playing)
+		assertEquals(1f, new.getVolume())
+	}
+
+	@Test
+	fun `silencing fades quickly to zero and keeps only the current track`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		player.playMusic("new.mp3", now = true)
+		repeat(10) { player.update(FRAME) }
+		player.silenceMusic(false)
+		repeat(12) { player.update(FRAME) }
+		assertEquals(0f, new.getVolume())
+		assertTrue(new.playing)
+		assertFalse(old.playing)
+	}
+
+	@Test
+	fun `going back to a track that still fades out continues it`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		player.playMusic("new.mp3", now = true)
+		repeat(20) { player.update(FRAME) }
+		val volume = old.getVolume()
+		player.playMusic("old.mp3", now = true)
+		assertEquals(volume, old.getVolume(), 0.001f)
+		assertEquals(1, old.playCount)
+		repeat(70) { player.update(FRAME) }
+		assertTrue(old.playing)
+		assertFalse(new.playing)
+		assertEquals(1f, old.getVolume())
+	}
+
+	@Test
+	fun `disposing stops both tracks of a crossfade`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		player.playMusic("new.mp3", now = true)
+		player.dispose()
+		assertFalse(old.playing || new.playing)
+	}
+
+	private fun withTracks(test: (MetaMusicPlayer, RecordingMusic, RecordingMusic) -> Unit) {
+		val provider = RecordingAssetProvider()
+		global(clear = true) { singleton<AssetProvider> { provider } }
+		val old = RecordingMusic().also { provider.tracks["old.mp3"] = it }
+		val new = RecordingMusic().also { provider.tracks["new.mp3"] = it }
+		val previousSettings = MetaAudioVideoState.current()
+		MetaAudioVideoState.initialize(MetaAudioVideoData(masterVolume = 1f, musicVolume = 1f))
+		val player = MetaMusicPlayer()
+		try {
+			test(player, old, new)
 		} finally {
 			player.dispose()
 			MetaAudioVideoState.initialize(previousSettings)
@@ -248,6 +361,8 @@ class MetaMusicPlayerTest {
 	}
 
 	companion object {
+		private const val FRAME = 1f / 60f
+
 		@JvmStatic
 		@BeforeAll
 		fun initializeGdx() = GdxTestEnvironment.ensure()

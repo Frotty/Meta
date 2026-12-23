@@ -87,6 +87,11 @@ For the editor, multisample textures or multiple render targets, use
 version directive and scene2d compatibility macros. Omit a separate `#version` in shaders using this prefix.
 On macOS add `-XstartOnFirstThread` to the JVM arguments.
 
+### Desktop audio
+
+libGDX plays at most 16 sounds and music tracks at once and silently drops the rest. Call
+`MetaDesktopAudio.configure(config)` before starting `Lwjgl3Application` to raise the limit to 48.
+
 ### HUD and settings
 
 Meta rasterizes regular, bold and monospace text with FreeType at the final physical size, with

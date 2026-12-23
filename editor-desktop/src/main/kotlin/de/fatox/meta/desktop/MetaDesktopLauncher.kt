@@ -15,6 +15,7 @@ object MetaDesktopLauncher {
 	@Suppress("UNUSED_PARAMETER")
 	fun init(config: Lwjgl3ApplicationConfiguration, meta: Meta, splashWindow: Boolean = false) {
 		MetaDesktopGraphics.configureGL33(config)
+		MetaDesktopAudio.configure(config)
 		config.setBackBufferConfig(8, 8, 8, 8, 16, 0, 4)
 		// Don't burn full frames while unfocused/minimised.
 		config.setIdleFPS(10)
