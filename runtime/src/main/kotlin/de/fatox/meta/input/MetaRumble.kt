@@ -5,7 +5,11 @@ import com.badlogic.gdx.utils.Array
 
 /** Short controller vibrations with one player-adjustable strength. Use on the render thread. */
 object MetaRumble {
-	private class Running(var controller: Controller, var force: Float, var end: Long)
+	private class Running(val controller: Controller) {
+		var heavy = 0f
+		var light = 0f
+		var end = 0L
+	}
 
 	private val running = Array<Running>()
 
@@ -35,16 +39,15 @@ object MetaRumble {
 		val end = now + milliseconds * 1_000_000L
 		// Several equal events in one frame, such as a wide explosion, need only one call to the hardware.
 		if (current != null && now - current.end < 0 &&
-			(force < current.force || (force == current.force && end - current.end <= 0))
+			(force < maxOf(current.heavy, current.light) ||
+				(heavy == current.heavy && light == current.light && end - current.end <= 0))
 		) return
 		if (!controller.canVibrate()) return
 		if (controller is MetaGamepad) controller.rumble(heavy * strength, light * strength, milliseconds)
 		else controller.startVibration(milliseconds, force * strength)
-		if (current == null) {
-			running.add(Running(controller, force, end))
-		} else {
-			current.force = force
-			current.end = end
-		}
+		if (current == null) current = Running(controller).also(running::add)
+		current.heavy = heavy
+		current.light = light
+		current.end = end
 	}
 }

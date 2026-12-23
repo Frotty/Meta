@@ -17,6 +17,14 @@ class MetaRumbleTest {
 	}
 
 	@Test
+	fun `an equally strong pulse on the other motor is not a duplicate`() {
+		val pad = pad()
+		MetaRumble.pulse(pad, 0.8f, 0f, 500, 0L)
+		MetaRumble.pulse(pad, 0f, 0.8f, 100, ms(50))
+		assertEquals(listOf("rumble 0.8 0.0 500", "rumble 0.0 0.8 100"), calls)
+	}
+
+	@Test
 	fun `equal pulses at the same moment reach the controller once`() {
 		val pad = pad()
 		repeat(9) { MetaRumble.pulse(pad, 0.5f, 0.2f, 150, 0L) }
