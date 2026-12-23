@@ -10,6 +10,7 @@ import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.model.MetaAudioVideoData
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.global
+import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.test.GdxTestEnvironment
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
@@ -228,6 +229,20 @@ class MetaMusicPlayerTest {
 		assertTrue(old.getVolume() in 0.5f..0.9f)
 		repeat(20) { player.update(FRAME) }
 		assertFalse(old.playing)
+	}
+
+	@Test
+	fun `stopping a track overlaps it with the next one from the pool`() = withTracks { player, old, new ->
+		player.playMusic("old.mp3")
+		repeat(60) { player.update(FRAME) }
+		(inject<AssetProvider>() as RecordingAssetProvider).loaded = true
+		player.addMusicToPool("new.mp3")
+		player.stopMusic()
+		player.update(FRAME)
+		assertTrue(old.playing && new.playing)
+		repeat(70) { player.update(FRAME) }
+		assertFalse(old.playing)
+		assertEquals(1f, new.getVolume())
 	}
 
 	@Test

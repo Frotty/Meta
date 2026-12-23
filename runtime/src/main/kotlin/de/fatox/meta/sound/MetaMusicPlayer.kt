@@ -261,11 +261,18 @@ class MetaMusicPlayer : Disposable {
 	fun setMusicEnabled(musicEnabled: Boolean) {
 		this.musicEnabled = musicEnabled
 		if (!musicEnabled) {
-			nextMusic = UninitializedMusic
-			releaseCurrent(STOP_SECONDS)
-			currentMusic = UninitializedMusic
-			beginFade()
+			fadeOutCurrent(STOP_SECONDS)
 		}
+	}
+
+	/** Ends the current track. While music is enabled, the next track from the pool overlaps it. */
+	fun stopMusic() = fadeOutCurrent(CROSSFADE_SECONDS)
+
+	private fun fadeOutCurrent(seconds: Float) {
+		nextMusic = UninitializedMusic
+		releaseCurrent(seconds)
+		currentMusic = UninitializedMusic
+		beginFade()
 	}
 
 	fun silenceMusic(musicEnabled: Boolean) {
