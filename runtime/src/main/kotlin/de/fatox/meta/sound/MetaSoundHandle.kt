@@ -36,6 +36,10 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	private var isFadingOut = false
 	internal var updatesPosition = false
 
+	/** Muffling was applied, so it has to be taken off again even after the game switches muffling off. */
+	internal var muffled = false
+		private set
+
 	// For 2D positioning
 	var soundPos: Vector2 = Vector2.Zero.cpy()
 		set(value) {
@@ -156,7 +160,9 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	internal fun updateMuffling(soundHandler: SoundHandler, listenerPos: Vector2) {
 		val sound = playbackSound ?: return
 		val distance = MetaSoundMuffling.normalizedDistance(listenerPos.dst2(soundPos), definition.audibleRange2)
-		soundHandler.muffle(sound, handleId, MetaSoundMuffling.amount(distance))
+		val amount = MetaSoundMuffling.amount(distance)
+		soundHandler.muffle(sound, handleId, amount)
+		muffled = amount > 0f
 	}
 
 	/**

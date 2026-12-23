@@ -10,6 +10,7 @@ import com.badlogic.gdx.utils.Array
 import com.badlogic.gdx.utils.ObjectMap
 import com.badlogic.gdx.utils.TimeUtils
 import de.fatox.meta.api.AssetProvider
+import de.fatox.meta.api.SoundHandler
 import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.api.extensions.getOrPut
@@ -211,8 +212,7 @@ class MetaSoundPlayer {
 	 * Update dynamic (positional) sounds each frame.
 	 */
 	fun updateDynamicSounds(listenerPos: Vector2, delta: Float) {
-		val muffling = MetaSoundMuffling.strength > 0f && dynamicHandles.size > 0
-		val handler = if (muffling) soundHandler else null
+		var handler: SoundHandler? = null
 		for (i in dynamicHandles.size - 1 downTo 0) {
 			val soundHandle = dynamicHandles[i]
 			if (soundHandle.isDone) {
@@ -222,8 +222,9 @@ class MetaSoundPlayer {
 				// If handle just finished fade-out during update, remove it.
 				if (soundHandle.isDone) {
 					dynamicHandles.removeIndex(i)
-				} else if (handler != null) {
-					soundHandle.updateMuffling(handler, listenerPos)
+				} else if (MetaSoundMuffling.strength > 0f || soundHandle.muffled) {
+					val active = handler ?: soundHandler.also { handler = it }
+					soundHandle.updateMuffling(active, listenerPos)
 				}
 			}
 		}
