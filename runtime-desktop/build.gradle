@@ -7,15 +7,18 @@ dependencies {
 	api "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
 	// Keep the backend's bindings and native classifiers together, including in published Gradle metadata.
 	constraints {
-		['lwjgl', 'lwjgl-glfw', 'lwjgl-jemalloc', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-opengles', 'lwjgl-stb'].each {
+		['lwjgl', 'lwjgl-glfw', 'lwjgl-jemalloc', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-opengles', 'lwjgl-sdl', 'lwjgl-stb'].each {
 			api "org.lwjgl:$it:$lwjglVersion"
 		}
 	}
 	implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
 	implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
 
-	// Used by reflection, do not remove!
-	implementation "com.badlogicgames.gdx-controllers:gdx-controllers-desktop:$gdxControllersVersion"
+	// SDL3 gamepads. MetaDesktopControllers replaces libGDX's older default backend.
+	api "org.lwjgl:lwjgl-sdl:$lwjglVersion"
+	['natives-windows', 'natives-linux', 'natives-linux-arm64', 'natives-macos', 'natives-macos-arm64'].each {
+		runtimeOnly "org.lwjgl:lwjgl-sdl:$lwjglVersion:$it"
+	}
 
 	// Explicit transitive dependencies
 	implementation "org.slf4j:slf4j-api:$slf4jVersion"

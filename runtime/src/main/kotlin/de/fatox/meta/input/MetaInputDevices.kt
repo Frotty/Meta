@@ -22,8 +22,10 @@ class MetaInputDevices {
 	fun controllerUsed(controller: Controller) {
 		if ((active.peek() as? MetaInputDevice.Gamepad)?.controller === controller) return
 		val name = controller.name.orEmpty().lowercase()
+		val hardwareFamily = (controller as? MetaGamepad)?.padFamily
 		val family = when {
 			"steam deck" in name || "steamdeck" in name -> MetaPadFamily.STEAM
+			hardwareFamily != null -> hardwareFamily
 			"playstation" in name || "dualsense" in name || "dualshock" in name || "sony" in name -> MetaPadFamily.PLAYSTATION
 			"nintendo" in name || "joy-con" in name || "switch" in name -> MetaPadFamily.NINTENDO
 			"xbox" in name || "xinput" in name -> MetaPadFamily.XBOX

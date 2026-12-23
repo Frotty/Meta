@@ -92,6 +92,16 @@ On macOS add `-XstartOnFirstThread` to the JVM arguments.
 libGDX plays at most 16 sounds and music tracks at once and silently drops the rest. Call
 `MetaDesktopAudio.configure(config)` before starting `Lwjgl3Application` to raise the limit to 48.
 
+### Controllers
+
+`MetaDesktopControllers.install()` reads gamepads through SDL3 instead of libGDX's older default backend. Desktop
+games must call it before creating the application, because `runtime-desktop` no longer ships that default.
+Button and axis codes are SDL's on every platform. `controller.mapping` keeps working, but raw codes saved with
+the old backend need checking.
+
+`MetaRumble.pulse(controller, heavy, light, milliseconds)` drives the two motors separately. Set
+`MetaRumble.strength` from the player's setting; 0 turns rumble off. A weaker pulse never cuts off a stronger one.
+
 ### HUD and settings
 
 Meta rasterizes regular, bold and monospace text with FreeType at the final physical size, with
