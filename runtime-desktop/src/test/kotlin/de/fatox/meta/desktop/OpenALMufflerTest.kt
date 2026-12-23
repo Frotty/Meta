@@ -22,6 +22,7 @@ internal class OpenALMufflerTest {
 	private var device = 0L
 	private var context = 0L
 	private var source = 0
+	private var soundId = 0L
 	private lateinit var muffler: OpenALMuffler
 
 	@BeforeEach
@@ -34,7 +35,7 @@ internal class OpenALMufflerTest {
 		alcMakeContextCurrent(context)
 		AL.createCapabilities(capabilities)
 		source = alGenSources()
-		muffler = OpenALMuffler()
+		muffler = OpenALMuffler { soundId }
 	}
 
 	@AfterEach
@@ -54,6 +55,7 @@ internal class OpenALMufflerTest {
 		FloatArray(frames * 2).also { alcRenderSamplesSOFT(device, it, frames) }
 
 	private fun play(buffer: Int, amount: Float? = null): FloatArray {
+		soundId++
 		alSourceStop(source)
 		alSourcei(source, AL_BUFFER, buffer)
 		if (amount != null) muffler.muffle(source, amount)
@@ -100,6 +102,17 @@ internal class OpenALMufflerTest {
 		alSourceStop(source)
 		alSourcei(source, AL_BUFFER, music)
 		alSourcePlay(source)
+		muffler.releaseFinished()
+		render()
+		assertEquals(natural, level(render()), 0.1)
+	}
+
+	@Test
+	fun `the same sound restarted at once does not inherit the muffling`() {
+		val loop = tone(3200, 2f)
+		val natural = level(play(loop))
+		play(loop, 1f)
+		play(loop) // Same source and buffer, with no cleanup in between.
 		muffler.releaseFinished()
 		render()
 		assertEquals(natural, level(render()), 0.1)

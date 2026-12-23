@@ -23,7 +23,7 @@ class DesktopSoundHandler : SoundHandler {
 		}
 		val source = currentAudio.getSourceId(soundId)
 		if (source < 0) return
-		val active = muffler ?: OpenALMuffler().also { muffler = it }
+		val active = muffler ?: OpenALMuffler(currentAudio::getSoundId).also { muffler = it }
 		active.muffle(source, amount)
 	}
 

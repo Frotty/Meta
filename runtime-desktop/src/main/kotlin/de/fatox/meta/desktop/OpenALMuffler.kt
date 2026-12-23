@@ -2,6 +2,7 @@ package de.fatox.meta.desktop
 
 import com.badlogic.gdx.utils.FloatArray
 import com.badlogic.gdx.utils.IntArray
+import com.badlogic.gdx.utils.LongArray
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import org.lwjgl.openal.AL10.*
 import org.lwjgl.openal.AL11.alSource3i
@@ -20,8 +21,14 @@ private val log = MetaLoggerFactory.logger {}
  * libGDX recycles sources, including into music, and resets only gain, pitch and position. Every muffled source is
  * therefore tracked and restored once its sound has ended. Use from the thread that owns the OpenAL context.
  */
-internal class OpenALMuffler {
+internal class OpenALMuffler(private val playbacks: PlaybackIds) {
+	/** The id of the sound a source plays now. Every start gets a new one, even for the same buffer. */
+	fun interface PlaybackIds {
+		fun of(source: Int): Long
+	}
+
 	private val sources = IntArray()
+	private val soundIds = LongArray()
 	private val buffers = IntArray()
 	private val amounts = FloatArray()
 	private var filter = 0
@@ -63,11 +70,14 @@ internal class OpenALMuffler {
 			return
 		}
 		val buffer = alGetSourcei(source, AL_BUFFER)
+		val soundId = playbacks.of(source)
 		if (index < 0) {
 			sources.add(source)
+			soundIds.add(soundId)
 			buffers.add(buffer)
 			amounts.add(amount)
 		} else {
+			soundIds[index] = soundId
 			if (buffers[index] == buffer && abs(amounts[index] - amount) < MIN_CHANGE) return
 			buffers[index] = buffer
 			amounts[index] = amount
@@ -84,8 +94,9 @@ internal class OpenALMuffler {
 			val source = sources[index]
 			val state = alGetSourcei(source, AL_SOURCE_STATE)
 			val ended = state != AL_PLAYING && state != AL_PAUSED
-			// A different buffer means the source already plays something else, such as streamed music.
-			if (ended || alGetSourcei(source, AL_BUFFER) != buffers[index]) release(index)
+			// Streamed music takes over a source without a new sound id, but it brings its own buffers.
+			val replaced = playbacks.of(source) != soundIds[index] || alGetSourcei(source, AL_BUFFER) != buffers[index]
+			if (ended || replaced) release(index)
 		}
 	}
 
@@ -94,6 +105,7 @@ internal class OpenALMuffler {
 		alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL)
 		alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL)
 		sources.removeIndex(index)
+		soundIds.removeIndex(index)
 		buffers.removeIndex(index)
 		amounts.removeIndex(index)
 	}
