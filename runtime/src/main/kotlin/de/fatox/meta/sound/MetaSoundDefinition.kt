@@ -42,7 +42,7 @@ object UninitializedSound : Sound {
 }
 
 /** Resolved per call, not cached: see MetaAudioVideoData for why a lazy delegate is wrong across test graphs. */
-private val soundHandler: SoundHandler get() = de.fatox.meta.injection.MetaInject.inject()
+internal val soundHandler: SoundHandler get() = de.fatox.meta.injection.MetaInject.inject()
 
 class MetaSoundDefinition(soundName: String, val maxInstances: Int = 4) {
 	val soundName: String = soundName.replace('/', '\\')

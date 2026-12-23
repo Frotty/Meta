@@ -202,6 +202,10 @@ class MetaSoundCluster(
 			return
 		}
 		definition.sound.setPan(handleId, MathUtils.clamp(currentPan, -1f, 1f), MathUtils.clamp(currentVolume, 0f, 1f))
+		if (MetaSoundMuffling.strength > 0f) {
+			val distance = MetaSoundMuffling.normalizedDistance(listenerPos.dst2(centroidLerp), definition.audibleRange2)
+			soundHandler.muffle(definition.sound, handleId, MetaSoundMuffling.amount(distance))
+		}
 	}
 
 	fun updateCentroid() {
