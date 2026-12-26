@@ -132,6 +132,24 @@ class MetaDataTest {
 		}
 	}
 
+	@Test
+	@Suppress("DEPRECATION")
+	fun `string and typed keys share handles and saved instances under the same parent`() {
+		withMetaData { store, root ->
+			val key = MetaDataKey<TestSettings>("settings.json")
+			val parent = root.child("profile")
+			val settings = TestSettings().apply { difficulty = "hard" }
+			val handle = store.save(key.name, settings, parent)
+
+			assertSame(handle, store.getCachedHandle(key, parent))
+			assertSame(handle, store.getCachedHandle(key.name, parent))
+			assertTrue(store.has(key.name, parent))
+			assertSame(settings, store[key, parent])
+			assertSame(settings, store.get<TestSettings>(key.name, parent))
+			assertSame(settings, store[key.name, TestSettings::class, parent])
+		}
+	}
+
 	/** Reading is not a mutation. A game that only ever asks for settings should not litter the save directory. */
 	@Test
 	fun `reading a key that was never saved does not create a file`() {

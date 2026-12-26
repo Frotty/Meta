@@ -9,6 +9,7 @@ import com.badlogic.gdx.utils.IntSet
 import com.badlogic.gdx.utils.SnapshotArray
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.extensions.forEachEntryReentrant
+import de.fatox.meta.api.extensions.getOrPut
 
 class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaInputDevices()) : MetaInputProcessor {
 	private val globalKeyListeners = IntMap<SnapshotArray<KeyListener>>()
@@ -93,7 +94,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		millisRequired: Long,
 		keyListener: KeyListener,
 	): KeyListener {
-		val registered = listeners[keycode] ?: SnapshotArray.with<KeyListener>().also { listeners.put(keycode, it) }
+		val registered = listeners.getOrPut(keycode) { SnapshotArray.with<KeyListener>() }
 		keyListener.requiredLengthMillis = millisRequired
 		registered.add(keyListener)
 		return keyListener
@@ -129,77 +130,67 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 	override fun keyDown(keycode: Int): Boolean {
 		devices.keyboardUsed()
 		capturedKeyboardKeys.remove(keycode)
-		return dispatchKeyDown(keycode, null, physicalKeyboard = true)
+		return routeKey(keycode, down = true, physicalKeyboard = true)
 	}
 
-	override fun keyDownSynthetic(keycode: Int): Boolean = dispatchKeyDown(keycode, null)
+	override fun keyDownSynthetic(keycode: Int): Boolean = routeKey(keycode, down = true)
 
-	override fun keyDownFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyDown(keycode, player)
+	override fun keyDownFromController(player: MetaPlayer, keycode: Int): Boolean =
+		routeKey(keycode, down = true, controllerPlayer = player)
 
-	private fun dispatchKeyDown(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
+	override fun keyUp(keycode: Int): Boolean = routeKey(keycode, down = false, physicalKeyboard = true)
+
+	override fun keyUpSynthetic(keycode: Int): Boolean = routeKey(keycode, down = false)
+
+	override fun keyUpFromController(player: MetaPlayer, keycode: Int): Boolean =
+		routeKey(keycode, down = false, controllerPlayer = player)
+
+	private fun routeKey(
+		keycode: Int,
+		down: Boolean,
+		controllerPlayer: MetaPlayer? = null,
+		physicalKeyboard: Boolean = false,
+	): Boolean {
 		when (keycode) {
-			Input.Keys.CONTROL_LEFT -> isLeftCtrlDown = true
-			Input.Keys.CONTROL_RIGHT -> isRightCtrlDown = true
-			Input.Keys.SHIFT_LEFT -> isLeftShiftDown = true
-			Input.Keys.SHIFT_RIGHT -> isRightShiftDown = true
+			Input.Keys.CONTROL_LEFT -> isLeftCtrlDown = down
+			Input.Keys.CONTROL_RIGHT -> isRightCtrlDown = down
+			Input.Keys.SHIFT_LEFT -> isLeftShiftDown = down
+			Input.Keys.SHIFT_RIGHT -> isRightShiftDown = down
 		}
 
-		val exclusiveProcessor = exclusiveProcessor
-		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
-			// A rebind dialog closes inside keyDown. Its release must not confirm or dismiss the screen beneath it.
-			// A failed result subscriber can throw after the owner has already released its grab.
-			var consumed = true
-			try {
-				consumed = exclusiveProcessor.keyDown(keycode)
-			} finally {
-				if (consumed && physicalKeyboard && this.exclusiveProcessor !== exclusiveProcessor) {
-					capturedKeyboardKeys.add(keycode)
-				}
+		if (!down && physicalKeyboard && capturedKeyboardKeys.remove(keycode)) return true
+		val owner = exclusiveProcessor
+		if (owner != null && owner.acceptsControllerDispatch(controllerPlayer)) {
+			if (down) {
+				dispatchExclusiveKeyDown(owner, keycode, physicalKeyboard)
+			} else {
+				cancelKeyRepeats(keycode)
+				owner.keyUp(keycode)
 			}
 			return false
 		}
 		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
-			transientUiInput?.invoke(keycode, true, controllerPlayer != null) == true
-		) return true
-		dispatchKeyListeners(screenKeyListeners, keycode, down = true)
-		dispatchKeyListeners(globalKeyListeners, keycode, down = true)
-		globalProcessors.dispatchAll { it.dispatchKey(keycode, true, controllerPlayer) }
-		screenProcessors.dispatchAll { it.dispatchKey(keycode, true, controllerPlayer) }
+			transientUiInput?.invoke(keycode, down, controllerPlayer != null) == true
+		) {
+			if (!down) cancelKeyRepeats(keycode)
+			return true
+		}
+		dispatchKeyListeners(screenKeyListeners, keycode, down)
+		dispatchKeyListeners(globalKeyListeners, keycode, down)
+		globalProcessors.dispatchAll { it.dispatchKey(keycode, down, controllerPlayer) }
+		screenProcessors.dispatchAll { it.dispatchKey(keycode, down, controllerPlayer) }
 		return false
 	}
 
-	override fun keyUp(keycode: Int): Boolean = dispatchKeyUp(keycode, null, physicalKeyboard = true)
-
-	override fun keyUpSynthetic(keycode: Int): Boolean = dispatchKeyUp(keycode, null)
-
-	override fun keyUpFromController(player: MetaPlayer, keycode: Int): Boolean = dispatchKeyUp(keycode, player)
-
-	private fun dispatchKeyUp(keycode: Int, controllerPlayer: MetaPlayer?, physicalKeyboard: Boolean = false): Boolean {
-		when (keycode) {
-			Input.Keys.CONTROL_LEFT -> isLeftCtrlDown = false
-			Input.Keys.CONTROL_RIGHT -> isRightCtrlDown = false
-			Input.Keys.SHIFT_LEFT -> isLeftShiftDown = false
-			Input.Keys.SHIFT_RIGHT -> isRightShiftDown = false
+	private fun dispatchExclusiveKeyDown(owner: InputProcessor, keycode: Int, physicalKeyboard: Boolean) {
+		// A rebind dialog closes inside keyDown. Its release must not confirm or dismiss the screen beneath it.
+		// A failed result subscriber can throw after the owner has already released its grab.
+		var consumed = true
+		try {
+			consumed = owner.keyDown(keycode)
+		} finally {
+			if (consumed && physicalKeyboard && exclusiveProcessor !== owner) capturedKeyboardKeys.add(keycode)
 		}
-
-		if (physicalKeyboard && capturedKeyboardKeys.remove(keycode)) return true
-		val exclusiveProcessor = exclusiveProcessor
-		if (exclusiveProcessor != null && exclusiveProcessor.acceptsControllerDispatch(controllerPlayer)) {
-			cancelKeyRepeats(keycode)
-			exclusiveProcessor.keyUp(keycode)
-			return false
-		}
-		if ((controllerPlayer == null || controllerPlayer == MetaPlayer.ONE) &&
-			transientUiInput?.invoke(keycode, false, controllerPlayer != null) == true
-		) {
-			cancelKeyRepeats(keycode)
-			return true
-		}
-		dispatchKeyListeners(screenKeyListeners, keycode, down = false)
-		dispatchKeyListeners(globalKeyListeners, keycode, down = false)
-		globalProcessors.dispatchAll { it.dispatchKey(keycode, false, controllerPlayer) }
-		screenProcessors.dispatchAll { it.dispatchKey(keycode, false, controllerPlayer) }
-		return false
 	}
 
 	private fun dispatchKeyListeners(listeners: IntMap<SnapshotArray<KeyListener>>, keycode: Int, down: Boolean) {
@@ -300,12 +291,9 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 		globalProcessors.dispatchUntilHandled(dispatch) || screenProcessors.dispatchUntilHandled(dispatch)
 
 	private inline fun <T> SnapshotArray<T>.dispatchAll(dispatch: (T) -> Unit) {
-		val snapshot = begin()
-		val count = size
-		try {
-			for (i in 0 until count) dispatch(snapshot[i])
-		} finally {
-			end()
+		dispatchUntilHandled {
+			dispatch(it)
+			false
 		}
 	}
 

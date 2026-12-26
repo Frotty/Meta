@@ -1,10 +1,23 @@
 package de.fatox.meta.injection
 
+import com.badlogic.gdx.utils.GdxRuntimeException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 internal class MetaInjectDefaultTest {
+	@Test
+	fun `optional and required lookups share named singletons and differ on missing bindings`() {
+		val inject = MetaInject()
+		inject.singleton("named") { Any() }
+
+		assertSame(inject.injectOrNull<Any>("named"), inject.inject<Any>("named"))
+		assertNull(inject.injectOrNull<Any>())
+		assertFailsWith<GdxRuntimeException> { inject.inject<Any>() }
+	}
+
 	@Test
 	fun `default singleton does not replace application singleton`() {
 		val inject = MetaInject()

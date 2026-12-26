@@ -148,9 +148,7 @@ class SdlControllerManager : ControllerManager, LifecycleListener, Runnable {
 					val down = button.down()
 					pad.buttons[code] = down
 					if (down) current = pad
-					if (!pad.listeners.dispatch { if (down) it.buttonDown(pad, code) else it.buttonUp(pad, code) }) {
-						globalListeners.dispatch { if (down) it.buttonDown(pad, code) else it.buttonUp(pad, code) }
-					}
+					dispatch(pad) { if (down) it.buttonDown(pad, code) else it.buttonUp(pad, code) }
 				}
 				SDL_EVENT_GAMEPAD_AXIS_MOTION -> {
 					val axis = checkNotNull(axisEvent)
@@ -160,13 +158,15 @@ class SdlControllerManager : ControllerManager, LifecycleListener, Runnable {
 					val value = normalizedAxis(axis.value())
 					pad.axes[code] = value
 					if (kotlin.math.abs(value) > 0.5f) current = pad
-					if (!pad.listeners.dispatch { it.axisMoved(pad, code, value) }) {
-						globalListeners.dispatch { it.axisMoved(pad, code, value) }
-					}
+					dispatch(pad) { it.axisMoved(pad, code, value) }
 				}
 			}
 		}
 		if (!disposed) app.postRunnable(this)
+	}
+
+	private inline fun dispatch(pad: SdlGamepad, call: (ControllerListener) -> Boolean) {
+		if (!pad.listeners.dispatch(call)) globalListeners.dispatch(call)
 	}
 
 	private fun pollEvent(events: SDL_Event): Boolean {
@@ -195,8 +195,7 @@ class SdlControllerManager : ControllerManager, LifecycleListener, Runnable {
 		gamepads.removeValue(pad, true)
 		if (current === pad) current = null
 		pad.close()
-		pad.listeners.dispatch { it.disconnected(pad); false }
-		globalListeners.dispatch { it.disconnected(pad); false }
+		dispatch(pad) { it.disconnected(pad); false }
 	}
 
 	override fun pause() = Unit

@@ -5,6 +5,22 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
 import de.fatox.meta.Meta
 
 object MetaDesktopLauncher {
+	internal fun launch(
+		title: String,
+		create: (DesktopWindowHandler, DesktopMonitorHandler, DesktopSoundHandler, DesktopGraphicsHandler) -> Meta,
+	) {
+		val window = DesktopWindowHandler()
+		val config = Lwjgl3ApplicationConfiguration().apply {
+			setResizable(true)
+			setTitle(title)
+			setWindowIcon("meta-icon.png")
+			setWindowListener(window)
+			// Avoid flashing the 640x480 default before the splash restores the saved bounds.
+			setWindowedMode(1280, 900)
+		}
+		init(config, create(window, DesktopMonitorHandler(), DesktopSoundHandler(), DesktopGraphicsHandler()))
+	}
+
 	/**
 	 * Starts Meta in the application's real window. The former transparent 352x148 bootstrap window was unreliable
 	 * on HiDPI macOS and could leak its temporary geometry/framebuffer attributes into the game presentation.

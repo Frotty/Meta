@@ -1,7 +1,4 @@
-// Publishes `de.fatox.meta.test` as a test-fixtures variant so a consuming game
-// can write the layout tests this repo's own guidance tells it to write. Without
-// it GdxTestEnvironment lived in src/test and shipped nowhere, so `MetaLayout`
-// was reachable downstream and the headless boot it needs was not.
+// Publish GdxTestEnvironment for downstream headless layout tests.
 apply plugin: 'java-test-fixtures'
 apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 apply from: rootProject.file('gradle/native-metadata.gradle')
@@ -9,7 +6,6 @@ apply from: rootProject.file('gradle/reactive-coverage.gradle')
 
 kotlin.sourceSets.main.kotlin.srcDir('src/jvm/kotlin')
 
-[compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 eclipse.project.name = appName + '-runtime'
 
 dependencies {
@@ -25,53 +21,28 @@ dependencies {
 	implementation "org.tukaani:xz:$xzVersion"
 	api "org.slf4j:slf4j-api:$slf4jVersion"
 
-	// `api`, not `implementation`: GdxTestEnvironment's whole job is booting this
-	// backend, so anything using the fixture needs it on the classpath too.
+	// Fixture consumers need both the headless backend and its desktop natives.
 	testFixturesApi "com.badlogicgames.gdx:gdx-backend-headless:$gdxVersion"
-	// The natives have to travel with the fixture, not just sit in this project's
-	// own testRuntimeOnly. A consumer that resolved the fixture without them got
-	// as far as booting and then died on "Couldn't load shared library 'gdx64.dll'".
-	// The fixture is only useful if it brings what HeadlessApplication needs.
 	testFixturesRuntimeOnly "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
 	testFixturesRuntimeOnly "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
 
 	testImplementation "org.jetbrains.kotlin:kotlin-test:$kotlinVersion"
 	testImplementation "org.jetbrains.kotlin:kotlin-reflect:$kotlinVersion"
-	testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
-	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
-tasks {
-	test {
-		useJUnitPlatform()
-		// The frame-cost gates belong to perfCheck alone. Left in, they ran twice per build, and a budget
-		// regression failed this step instead of the one named for it - so CI reported "a test broke" and never
-		// reached the step whose whole purpose is to say which budget moved.
-		filter {
-			excludeTestsMatching 'de.fatox.meta.perf.*'
-		}
-	}
+def perfTests = 'de.fatox.meta.perf.*'
+test {
+	filter { excludeTestsMatching perfTests }
 }
 
-/**
- * Deterministic frame-cost gates, separated from the ordinary suite so a budget regression reads as its own
- * failure rather than as "a test broke".
- *
- * These assert on counts - texture binds, draw calls, bytes allocated per frame - never on durations, so they are
- * stable on a shared CI runner. See FrameBudgetTest for why that distinction is the whole design.
- */
+// Run deterministic work counters in a separate JVM without coverage instrumentation.
 tasks.register('perfCheck', Test) {
 	group = 'verification'
 	description = 'Runs the frame-cost budget gates (draw calls, texture binds, per-frame allocation).'
 	testClassesDirs = sourceSets.test.output.classesDirs
 	classpath = sourceSets.test.runtimeClasspath
-	useJUnitPlatform()
-	filter { includeTestsMatching 'de.fatox.meta.perf.*' }
-	// Counting allocations means the measurement must not be perturbed by the measurer, and a shared daemon
-	// carries JIT state from whatever ran before it.
-	forkEvery = 0
+	filter { includeTestsMatching perfTests }
 	testLogging { showStandardStreams = true }
-	// Never satisfied from the up-to-date check or the build cache. These gates measure what this JVM on this
-	// machine actually did; replaying a previous run's verdict would report a pass nobody observed.
+	// Measure this run even when the inputs have not changed.
 	outputs.upToDateWhen { false }
 }

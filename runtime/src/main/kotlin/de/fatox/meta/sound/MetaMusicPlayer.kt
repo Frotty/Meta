@@ -11,6 +11,7 @@ import com.badlogic.gdx.utils.Timer.Task
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.error
+import de.fatox.meta.api.extensions.getOrPut
 import de.fatox.meta.api.get
 import de.fatox.meta.api.isLoaded
 import de.fatox.meta.api.load
@@ -208,12 +209,7 @@ class MetaMusicPlayer : Disposable {
 		beginFade()
 	}
 
-	private fun getMusic(musicPath: String): Music {
-		if (!musicCache.containsKey(musicPath)) {
-			musicCache.put(musicPath, assetProvider[musicPath])
-		}
-		return musicCache.get(musicPath)
-	}
+	private fun getMusic(musicPath: String): Music = musicCache.getOrPut(musicPath) { assetProvider[musicPath] }
 
 	fun addMusicToPool(musicName: String) {
 		allPool.add(musicName)
@@ -238,8 +234,7 @@ class MetaMusicPlayer : Disposable {
 		}
 		val music = getMusic(musicPath)
 		activePool.removeValue(musicPath, false)
-		selectedMusicPath = null
-		selectedMusicQueued = false
+		clearSelection()
 		if (currentMusic === UninitializedMusic) {
 			startMusic(music)
 		} else {
@@ -250,6 +245,10 @@ class MetaMusicPlayer : Disposable {
 	fun clearPools() {
 		allPool.clear()
 		activePool.clear()
+		clearSelection()
+	}
+
+	private fun clearSelection() {
 		selectedMusicPath = null
 		selectedMusicQueued = false
 	}
@@ -287,8 +286,7 @@ class MetaMusicPlayer : Disposable {
 		val musicPath = selectedMusicPath ?: return
 		activePool.removeValue(musicPath, false)
 		allPool.removeValue(musicPath, false)
-		selectedMusicPath = null
-		selectedMusicQueued = false
+		clearSelection()
 	}
 
 	val isMusicPlaying: Boolean get() = currentMusic !== UninitializedMusic && currentMusic.isPlaying
@@ -300,10 +298,7 @@ class MetaMusicPlayer : Disposable {
 		for (i in 0 until fadingOut.size) fadingOut[i].music.stop()
 		fadingOut.clear()
 		musicCache.clear()
-		activePool.clear()
-		allPool.clear()
-		selectedMusicPath = null
-		selectedMusicQueued = false
+		clearPools()
 		currentMusic = UninitializedMusic
 		nextMusic = UninitializedMusic
 	}

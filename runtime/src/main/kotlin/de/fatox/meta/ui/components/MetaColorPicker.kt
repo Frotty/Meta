@@ -325,10 +325,37 @@ internal class MetaColorState {
 		MetaHsv.toColor(hue.peekFloat(), saturation.peekFloat(), value.peekFloat(), alpha.peekFloat(), out)
 }
 
+private inline fun Widget.onColorDrag(crossinline update: (Float, Float) -> Unit) {
+	cursorPointer()
+	addListener(object : InputListener() {
+		private var dragPointer = -1
+
+		override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
+			if (pointer != 0 || button != 0) return false
+			dragPointer = pointer
+			event.stop()
+			update(x, y)
+			return true
+		}
+
+		override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
+			if (pointer != dragPointer) return
+			event.stop()
+			update(x, y)
+		}
+
+		override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
+			if (pointer != dragPointer) return
+			dragPointer = -1
+			event.stop()
+		}
+	})
+}
+
 /** Saturation/value field drawn directly as interpolated shape geometry. */
 internal class MetaColorField(
 	private val state: MetaColorState,
-	private val changed: () -> Unit,
+	changed: () -> Unit,
 ) : Widget(), Disposable {
 	private val shapeRendererDelegate = lazy { ShapeRenderer() }
 	private val shapeRenderer by shapeRendererDelegate
@@ -338,31 +365,12 @@ internal class MetaColorField(
 	private val blackDraw = Color.BLACK.cpy()
 	private val whiteDraw = Color.WHITE.cpy()
 	private var disposed = false
-	private var dragPointer = -1
 
 	init {
-		cursorPointer()
-		addListener(object : InputListener() {
-			override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-				if (pointer != 0 || button != 0) return false
-				dragPointer = pointer
-				event.stop()
-				updateFromPointer(x, y)
-				return true
-			}
-
-			override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-				if (pointer != dragPointer) return
-				event.stop()
-				updateFromPointer(x, y)
-			}
-
-			override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-				if (pointer != dragPointer) return
-				dragPointer = -1
-				event.stop()
-			}
-		})
+		onColorDrag { x, y ->
+			state.setSaturationValue(x / width, y / height)
+			changed()
+		}
 	}
 
 	override fun getPrefWidth(): Float = 360f
@@ -399,11 +407,6 @@ internal class MetaColorField(
 		batch.begin()
 	}
 
-	private fun updateFromPointer(x: Float, y: Float) {
-		state.setSaturationValue(x / width, y / height)
-		changed()
-	}
-
 	override fun dispose() {
 		if (disposed) return
 		disposed = true
@@ -419,7 +422,7 @@ internal class MetaColorField(
 /** Independently laid-out hue control whose visible bounds are also its complete pointer hit zone. */
 internal class MetaHueField(
 	private val state: MetaColorState,
-	private val changed: () -> Unit,
+	changed: () -> Unit,
 ) : Widget(), Disposable {
 	private val shapeRendererDelegate = lazy { ShapeRenderer() }
 	private val shapeRenderer by shapeRendererDelegate
@@ -427,31 +430,12 @@ internal class MetaHueField(
 	private val oppositeCorner = Vector2()
 	private val hueColors = Array(7) { index -> Color().also { MetaHsv.toColor(index * 60f, 1f, 1f, 1f, it) } }
 	private var disposed = false
-	private var dragPointer = -1
 
 	init {
-		cursorPointer()
-		addListener(object : InputListener() {
-			override fun touchDown(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int): Boolean {
-				if (pointer != 0 || button != 0) return false
-				dragPointer = pointer
-				event.stop()
-				updateFromPointer(y)
-				return true
-			}
-
-			override fun touchDragged(event: InputEvent, x: Float, y: Float, pointer: Int) {
-				if (pointer != dragPointer) return
-				event.stop()
-				updateFromPointer(y)
-			}
-
-			override fun touchUp(event: InputEvent, x: Float, y: Float, pointer: Int, button: Int) {
-				if (pointer != dragPointer) return
-				dragPointer = -1
-				event.stop()
-			}
-		})
+		onColorDrag { _, y ->
+			state.hue.floatValue = (y / height).coerceIn(0f, 1f) * 360f
+			changed()
+		}
 	}
 
 	override fun getPrefWidth(): Float = 28f
@@ -491,11 +475,6 @@ internal class MetaHueField(
 		shapeRenderer.rect(origin.x - 1f, markerY - 1f, drawWidth + 2f, 2f)
 		shapeRenderer.end()
 		batch.begin()
-	}
-
-	private fun updateFromPointer(y: Float) {
-		state.hue.floatValue = (y / height).coerceIn(0f, 1f) * 360f
-		changed()
 	}
 
 	override fun dispose() {

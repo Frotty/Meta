@@ -24,14 +24,13 @@ dependencies {
 import org.gradle.internal.os.OperatingSystem
 import java.util.zip.ZipFile
 
-run {
-	workingDir = rootProject.file('assets').path
-	setIgnoreExitValue(true)
+tasks.withType(JavaExec).configureEach {
+	workingDir = rootProject.file('assets')
+	if (OperatingSystem.current().isMacOsX()) jvmArgs '-XstartOnFirstThread'
+}
 
-	if (OperatingSystem.current() == OperatingSystem.MAC_OS) {
-		// Required to run LWJGL3 Java apps on MacOS
-		jvmArgs += "-XstartOnFirstThread"
-	}
+run {
+	setIgnoreExitValue(true)
 }
 
 tasks.register('runMetaUiPlayground', JavaExec) {
@@ -39,13 +38,8 @@ tasks.register('runMetaUiPlayground', JavaExec) {
 	description = 'Runs the Meta UI component playground.'
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = 'de.fatox.meta.desktop.DesktopLauncherPlaygroundKt'
-	workingDir = rootProject.file('assets').path
 	setIgnoreExitValue(true)
 	jvmArgs rootProject.ext.metaJava25JvmArgs
-
-	if (OperatingSystem.current() == OperatingSystem.MAC_OS) {
-		jvmArgs += "-XstartOnFirstThread"
-	}
 }
 
 // The graphics probe is an executable. Keeping it in src/test makes Gradle expect a discoverable test.
@@ -79,13 +73,11 @@ def probes = profiles.collect { profile ->
 		group = 'verification'
 		classpath = sourceSets.graphicsSmoke.runtimeClasspath
 		mainClass = 'de.fatox.meta.desktop.EditorGraphicsSmokeKt'
-		workingDir = rootProject.file('assets').path
 		// Concurrent probes must not contend for DLLs or extract a fallback copy into packaged assets.
 		systemProperty 'org.lwjgl.system.SharedLibraryExtractPath',
 			layout.buildDirectory.dir("graphicsSmoke/${profile}/natives").get().asFile.absolutePath
 		jvmArgs rootProject.ext.metaJava25JvmArgs
 		args profile
-		if (OperatingSystem.current().isMacOsX()) jvmArgs '-XstartOnFirstThread'
 	}
 }
 

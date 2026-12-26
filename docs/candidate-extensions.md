@@ -83,70 +83,38 @@ keeping the renderer's tracking intact rather than routing around it.
   screen. It also owns entry fades, covered holds, and cancellation. See the
   [README example](../README.md#runtime-conventions) for wiring navigation.
 
-## 5. A material-routed collision sound system: mostly already here
+## 4. Material-based collision sounds
 
 **In the game:** `CollisionAudioSystem` (~430 lines) hand-rolls voice limiting
 (`MAX_ACTIVE = 6`), a global cooldown and a per-pair cooldown, distance
 attenuation between `MIN_DISTANCE` and `MAX_DISTANCE`, and round-robin banks
 keyed by a material category.
 
-**Already in Meta:** `MetaSoundPlayer` has per-definition `maxInstances`,
-`MetaSoundPlaybackPolicy.cooldownMs`, positional volume and pan through
-`MetaSoundFalloff`, `randomPitchRange`, and looping. Much of this is the same
-class twice.
+`MetaSoundPlayer` already handles cooldowns, positional volume and pan, pitch variation and loops.
+Two gaps remain for BabSky.
 
-**But not the voice budget, which is the part that matters most here.**
-`MetaSoundPlayer` keeps a handle list per `MetaSoundDefinition` and caps that
-list, so N definitions playing at once admit up to `N * maxInstances` voices.
-`CollisionAudioSystem.MAX_ACTIVE` is a single global budget of six across every
-material. A migration that treats `maxInstances` as the equivalent would let a
-pile-up of mixed-material impacts spam the backend. A player-wide cap is a second
-prerequisite alongside the playback abstraction below.
+- **Voice limits.** Meta caps active handles per `MetaSoundDefinition`. BabSky limits all collision
+  sounds to six voices combined. A pile-up involving several materials can exceed that budget even
+  when every definition stays within its own limit.
+- **Spatial playback.** BabSky uses miniaudio's attenuation and positioning. Meta's `SoundHandler`
+  provides duration, muffling and per-frame updates. `MetaSoundPlayer` still creates sounds through
+  `Gdx.audio.newSound` and calls `Sound.play` or `Sound.loop` directly. Supporting miniaudio would
+  require a way to replace sound creation and playback together.
 
-**The blocker, and it is real:** BabSky goes through **miniaudio**
-(`games.rednblack.miniaudio`) for `MAAttenuationModel`/`MAPositioning`, while
-Meta's sound layer sits on libGDX `Sound` behind a pluggable `SoundHandler`
-(`NoSoundHandler`, `DesktopSoundHandler`). Moving the game onto
-`MetaSoundPlayer` as it stands would trade miniaudio's spatial model for
-Meta's falloff maths.
+Material categories and impact-speed thresholds belong in the game.
 
-**The interesting option, and it is bigger than it first looked:**
-`SoundHandler` is not the seam. It declares exactly one method, `duration(sound)`:
-`MetaSoundPlayer` creates its sounds with `Gdx.audio.newSound` and calls
-`Sound.play`/`loop` directly, so implementing `SoundHandler` against miniaudio
-would leave every byte of playback on libGDX and buy no spatial audio at all.
+## 5. Continuous contact sounds
 
-What the move actually needs is a **sound creation and playback abstraction**
-that does not exist yet: something `MetaSoundPlayer` goes through instead of
-touching `Gdx.audio` and `Sound`, with the libGDX path as the default
-implementation and miniaudio as an optional sibling module. That is the version
-where the game deletes 400 lines and Meta gains spatial audio, and it is a
-larger piece of work than "write a `SoundHandler`", which is worth knowing
-before anyone starts.
+A rolling sound could use one loop per contact, vary its gain and filter with speed, and fade
+at the start and end of contact. Repeated physics events should update the existing loop.
 
-**What is genuinely game-specific and should stay:** the material → category
-routing (`stone`/`obsidian`/`iron` → `soft`/`metallic`/`glass`) and the
-impact-speed thresholds. Those are content decisions.
+## 6. Game preferences
 
-## 6. A rolling / continuous contact sound
+BabSky uses `Preferences` for volume, bindings, GPU hints and level progress. Meta already provides
+typed keys, serializer registration and best-effort writes. See [settings](../README.md#hud-and-settings)
+and [save files](../README.md#obfuscation-and-save-files).
 
-Not a dedup: a gap both projects have. `MetaSoundPlayer` plays one-shots and
-loops, but there is no notion of a loop whose gain and filter track a continuous
-physical quantity (contact speed, in a rolling game). Any physics game wants it
-and it is fiddly enough: fade in and out around the contact starting and
-stopping, avoid retriggering per contact event: that it should not be written
-twice.
-
-## 7. Preferences: several games' worth of `Gdx.app.getPreferences`
-
-`MetaData` is registered and used for Meta's own state, but BabSky still reaches
-for raw `Preferences` in four places (`BabsMain` volume and bindings,
-`GpuHintOverlay`, `LevelProgress`). Not a Meta gap: a game not using what is
-there. Noted here only because the pattern is likely repeated in other
-consumers, and a short "persisting your own settings" note in Meta's docs would
-probably fix it everywhere at once.
-
-## 7a. `MetaType` has no responsive counterpart
+## 7. Responsive typography
 
 `MetaType` is fixed pixels: `CAPTION 12`, `BODY 16`, `LABEL 18`, `SUBTITLE 21`,
 `TITLE 24`, `HEADING 32`, `DISPLAY 48`, and `MetaResponsive` knows nothing about

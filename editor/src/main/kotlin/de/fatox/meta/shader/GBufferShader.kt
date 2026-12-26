@@ -51,13 +51,7 @@ class GBufferShader : Shader {
 		s_diffuseTex = program.getUniformLocation("s_diffuseTex")
 		s_normalTex = program.getUniformLocation("s_normalTex")
 		u_camPos = program.getUniformLocation("u_camPos")
-		val pixmap = Pixmap(1, 1, Pixmap.Format.RGB888)
-		try {
-			pixmap.drawPixel(0, 0, Color.WHITE.toIntBits())
-			whiteTex = Texture(pixmap)
-		} finally {
-			pixmap.dispose()
-		}
+		whiteTex = createWhiteTexture()
 		emptyNormals = assetProvider.getResource("models/empty_n.png", Texture::class.java)
 	}
 
@@ -120,4 +114,15 @@ class GBufferShader : Shader {
 		return true
 	}
 
+}
+
+/** Each shader owns and disposes its own fallback texture. */
+internal fun createWhiteTexture(): Texture {
+	val pixmap = Pixmap(1, 1, Pixmap.Format.RGB888)
+	try {
+		pixmap.drawPixel(0, 0, Color.WHITE.toIntBits())
+		return Texture(pixmap)
+	} finally {
+		pixmap.dispose()
+	}
 }

@@ -12,14 +12,11 @@ import com.badlogic.gdx.utils.TimeUtils
 import de.fatox.meta.api.AssetProvider
 import de.fatox.meta.api.SoundHandler
 import de.fatox.meta.api.extensions.forEachEntryReentrant
-import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.api.extensions.getOrPut
+import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import kotlin.math.sqrt
 
-/**
- * Improved MetaSoundPlayer with fade-out support on sound stops.
- */
 class MetaSoundPlayer {
 	private class Playback(maxInstances: Int) {
 		val handles = Array<MetaSoundHandle>(maxInstances)
@@ -93,29 +90,17 @@ class MetaSoundPlayer {
 			}
 		}
 
-		// If maximum concurrent instances is reached, fade out the furthest one.
 		if (handleList.size >= soundDefinition.maxInstances) {
-			var furthest: MetaSoundHandle? = null
-			listenerPos?.let { lp ->
-				for (i in 0 until handleList.size) {
-					val handle = handleList[i]
-					if (furthest == null ||
-						handle.soundPos.dst2(lp) > furthest.soundPos.dst2(lp)
-					) {
-						furthest = handle
-					}
-				}
+			if (listenerPos == null || handleList.size == 0) return null
+			var furthest = handleList[0]
+			for (i in 1 until handleList.size) {
+				val handle = handleList[i]
+				if (handle.soundPos.dst2(listenerPos) > furthest.soundPos.dst2(listenerPos)) furthest = handle
 			}
-			if (furthest != null) {
-				// Fade out the furthest instance to free a slot.
-				stopSound(furthest, fadeOut = true)
-				handleList.removeValue(furthest, true)
-			} else {
-				return null
-			}
+			stopSound(furthest, fadeOut = true)
+			handleList.removeValue(furthest, true)
 		}
 
-		// Load sound if uninitialized.
 		if (soundDefinition.sound === UninitializedSound) {
 			soundDefinition.sound = Gdx.audio.newSound(
 				metaAssetProvider.getResource(
@@ -125,7 +110,6 @@ class MetaSoundPlayer {
 			)
 		}
 
-		// Create and populate handle.
 		val soundHandle = MetaSoundHandle(soundDefinition)
 		soundHandle.soundPos = soundPos
 		soundHandle.updatesPosition = listenerPos != null
@@ -139,40 +123,30 @@ class MetaSoundPlayer {
 				soundHandle.setDone()
 				return@postRunnable
 			}
-			// If positional, compute initial volume/pan. Otherwise play at global volume.
-			if (listenerPos != null) {
-				val mappedVolume = soundHandle.calcVolume(listenerPos)
-				if (mappedVolume <= 0f) {
-					soundHandle.setDone()
-					return@postRunnable
-				}
-				val mappedPan = soundHandle.calcPan(listenerPos)
+			// Read the mixer again at playback time in case the volume changed after admission.
+			val initialVolume = if (listenerPos != null) {
+				soundHandle.calcVolume(listenerPos)
+			} else {
+				val settings = MetaAudioVideoState.state.value
+				soundDefinition.volume * settings.masterVolume * settings.soundVolume
+			}
+			if (initialVolume <= 0f) {
+				soundHandle.setDone()
+				return@postRunnable
+			}
+			val pan = if (listenerPos == null) 0f else soundHandle.calcPan(listenerPos)
+			val pitch = if (listenerPos == null) 1f else {
 				val pitchRange = soundDefinition.randomPitchRange.coerceAtLeast(0f)
-				val pitch = 1f + MathUtils.random(-pitchRange, pitchRange)
-				val id = if (soundHandle.loops)
-					sound.loop(mappedVolume, pitch, mappedPan)
-				else
-					sound.play(mappedVolume, pitch, mappedPan)
-				soundHandle.setPlayback(sound, id, mappedVolume, mappedPan)
+				1f + MathUtils.random(-pitchRange, pitchRange)
+			}
+			val id = if (soundHandle.loops) sound.loop(initialVolume, pitch, pan) else sound.play(initialVolume, pitch, pan)
+			soundHandle.setPlayback(sound, id, initialVolume, pan)
+			if (listenerPos != null) {
 				if (MetaSoundMuffling.strength > 0f) soundHandle.updateMuffling(soundHandler, listenerPos)
 				dynamicHandles.add(soundHandle)
-			} else {
-				// Non-positional playback must scale by the definition's own volume too, same as the positional
-				// path's calcVolume() does - otherwise a sound authored quiet (e.g. volume = 0.1) plays at full
-				// master*sound volume whenever it's triggered without a listener position.
-				val settings = MetaAudioVideoState.state.value
-				val globalVolume = soundDefinition.volume * settings.masterVolume * settings.soundVolume
-				if (globalVolume <= 0f) {
-					soundHandle.setDone()
-					return@postRunnable
-				}
-				val id = if (soundHandle.loops)
-					sound.loop(globalVolume, 1f, 0f)
-				else
-					sound.play(globalVolume, 1f, 0f)
-				soundHandle.setPlayback(sound, id, globalVolume, 0f)
+			} else if (MetaSoundMuffling.strength > 0f && id != -1L) {
 				// The recycled source may still carry the muffling of a distant sound that just ended.
-				if (MetaSoundMuffling.strength > 0f && id != -1L) soundHandler.muffle(sound, id, 0f)
+				soundHandler.muffle(sound, id, 0f)
 			}
 			if (!soundHandle.loops && soundHandle.isPlaying) playback.lastOneShotAt = soundHandle.playbackStartedAt
 		}
@@ -188,7 +162,6 @@ class MetaSoundPlayer {
 			val soundHandle = handleList[i]
 			// Keep pending starts and loops reachable by stopAllSounds.
 			if (soundHandle.isDone || soundHandle.playbackElapsed) {
-				// remove if finished
 				handleList.removeIndex(i)
 			}
 		}
@@ -202,10 +175,8 @@ class MetaSoundPlayer {
 		listenerPosition: Vector2? = null,
 		soundPosition: Vector2 = Vector2.Zero
 	): MetaSoundHandle? {
-		if (!soundDefinitions.containsKey(path)) {
-			soundDefinitions.put(path, MetaSoundDefinition(path))
-		}
-		return playSound(soundDefinitions.get(path), listenerPosition, soundPos = soundPosition)
+		val definition = soundDefinitions.getOrPut(path) { MetaSoundDefinition(path) }
+		return playSound(definition, listenerPosition, soundPos = soundPosition)
 	}
 
 	/**
@@ -215,17 +186,12 @@ class MetaSoundPlayer {
 		var handler: SoundHandler? = null
 		for (i in dynamicHandles.size - 1 downTo 0) {
 			val soundHandle = dynamicHandles[i]
+			soundHandle.calcVolAndPan(listenerPos, delta)
 			if (soundHandle.isDone) {
 				dynamicHandles.removeIndex(i)
-			} else {
-				soundHandle.calcVolAndPan(listenerPos, delta)
-				// If handle just finished fade-out during update, remove it.
-				if (soundHandle.isDone) {
-					dynamicHandles.removeIndex(i)
-				} else if (MetaSoundMuffling.strength > 0f || soundHandle.muffled) {
-					val active = handler ?: soundHandler.also { handler = it }
-					soundHandle.updateMuffling(active, listenerPos)
-				}
+			} else if (MetaSoundMuffling.strength > 0f || soundHandle.muffled) {
+				val active = handler ?: soundHandler.also { handler = it }
+				soundHandle.updateMuffling(active, listenerPos)
 			}
 		}
 	}
@@ -253,7 +219,7 @@ class MetaSoundPlayer {
 	}
 
 	/**
-	 * Stops all currently active sounds, optionally fading them out.
+	 * Stops all active sounds immediately and cancels pending starts.
 	 */
 	fun stopAllSounds() {
 		stopAllSoundSources()

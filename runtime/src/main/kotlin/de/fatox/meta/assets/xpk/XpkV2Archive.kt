@@ -181,11 +181,19 @@ class XpkV2Archive internal constructor(
 			disposed = true
 			cachedBlock = null
 			cachedBlockIndex = -1
-			runCatching { channel.close() }
+			channel.closeQuietly()
 		}
 	}
 
 	companion object {
+		private fun FileChannel.closeQuietly() {
+			try {
+				close()
+			} catch (_: Throwable) {
+				// Disposal and failed opens must preserve the original result.
+			}
+		}
+
 		/**
 		 * Opens [fileHandle] as a v2 archive, or returns `null` when it is not one under [profile].
 		 *
@@ -272,7 +280,7 @@ class XpkV2Archive internal constructor(
 			} catch (_: IOException) {
 				return null
 			} finally {
-				if (!keepOpen) runCatching { channel.close() }
+				if (!keepOpen) channel.closeQuietly()
 			}
 		}
 

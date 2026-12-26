@@ -11,9 +11,6 @@ import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.model.MetaAudioVideoState
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 
-/**
- * Improved MetaSoundHandle supporting fade-out.
- */
 class MetaSoundHandle(val definition: MetaSoundDefinition) {
 	private val shapeRenderer: ShapeRenderer by lazyInject()
 	private val log = MetaLoggerFactory.logger {}
@@ -65,9 +62,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			stopImmediately()
 			return
 		}
-		if (!isFadingOut) {
-			isFadingOut = true
-		}
+		isFadingOut = true
 	}
 
 	/**
@@ -107,7 +102,6 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 
 	/**
 	 * Calculates the volume based on distance falloff from [listenerPos].
-	 * If [terminate] is true, handle will setDone if out of audible range.
 	 */
 	fun calcVolume(listenerPos: Vector2): Float {
 		// Falloff uses the definition's audible range (world units) only; see calcPan.
@@ -121,9 +115,7 @@ class MetaSoundHandle(val definition: MetaSoundDefinition) {
 			MathUtils.clamp(kotlin.math.sqrt(distSquared / audibleRange2), 0f, 1f)
 		}
 		val gain = MetaSoundFalloff.gain(normalizedDistance, definition.attenuation, definition.distantVolume)
-		val volume = definition.volume * gain * globalVolume
-
-		return volume
+		return definition.volume * gain * globalVolume
 	}
 
 	/**

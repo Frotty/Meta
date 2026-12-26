@@ -12,6 +12,7 @@ import com.badlogic.gdx.utils.reflect.ClassReflection
 import de.fatox.meta.api.extensions.MetaLoggerFactory
 import de.fatox.meta.api.extensions.debug
 import de.fatox.meta.api.extensions.error
+import de.fatox.meta.api.extensions.getOrPut
 import de.fatox.meta.api.extensions.trace
 import de.fatox.meta.api.extensions.warn
 import de.fatox.meta.canonicalAppStorageName
@@ -140,9 +141,16 @@ class MetaData private constructor(
 
 	// ---- saving ---------------------------------------------------------------------------------------------
 
-	@Suppress("DEPRECATION")
-	fun <T : Any> save(key: MetaDataKey<T>, obj: T, target: FileHandle = dataRoot): FileHandle =
-		save(key.name, obj, target)
+	/**
+	 * Serializes [obj] and replaces the stored value, atomically.
+	 *
+	 * @return the [FileHandle] the value now lives in.
+	 */
+	fun <T : Any> save(key: MetaDataKey<T>, obj: T, target: FileHandle = dataRoot): FileHandle {
+		val handle = getCachedHandle(key, target)
+		store(key.name, obj, target, handle)
+		return handle
+	}
 
 	/**
 	 * For settings autosaved from input and window callbacks. Returns false on an I/O failure or a
@@ -164,11 +172,6 @@ class MetaData private constructor(
 		}
 	}
 
-	/**
-	 * Serializes [obj] and replaces the stored value, atomically.
-	 *
-	 * @return the [FileHandle] the value now lives in.
-	 */
 	@Deprecated(
 		"Use MetaData#save with MetaDataKey. " +
 			"This method will be made private in a future version. " +
@@ -180,11 +183,8 @@ class MetaData private constructor(
 			"com.badlogic.gdx.files.FileHandle",
 		)
 	)
-	fun <T : Any> save(key: String, obj: T, target: FileHandle = dataRoot): FileHandle {
-		val handle = getCachedHandle(key, target)
-		store(key, obj, target, handle)
-		return handle
-	}
+	fun <T : Any> save(key: String, obj: T, target: FileHandle = dataRoot): FileHandle =
+		save(MetaDataKey<T>(key), obj, target)
 
 	private fun store(key: String, obj: Any, target: FileHandle, handle: FileHandle): Boolean {
 		val id = cacheId(key, target)
@@ -500,18 +500,13 @@ class MetaData private constructor(
 		data class Unreadable(val cause: Throwable) : StoredValue<Nothing>
 	}
 
-	@Suppress("DEPRECATION")
-	fun <T : Any> get(key: MetaDataKey<T>, type: KClass<out T>, parent: FileHandle = dataRoot): T =
-		get(key.name, type, parent)
-
 	/**
-	 * Returns the stored value, or a fresh instance when there is none and when there is one that could not be read.
-	 *
-	 * Reading never writes - a missing key used to be answered by serializing a default instance to disk, which
-	 * turned merely asking for settings into creating them. Because this never writes, collapsing
-	 * [StoredValue.Unreadable] into a default is safe here; a caller that goes on to save is making that choice
-	 * itself, and one that must not should [read] instead.
+	 * Returns the stored value or a fresh default without saving it. Use [read] to distinguish
+	 * a missing key from an unreadable value.
 	 */
+	fun <T : Any> get(key: MetaDataKey<T>, type: KClass<out T>, parent: FileHandle = dataRoot): T =
+		read(key, type, parent).valueOrNull ?: newInstance(type)
+
 	@Deprecated(
 		"Use MetaData#get with MetaDataKey. " +
 			"This method will be made private in a future version. " +
@@ -525,7 +520,7 @@ class MetaData private constructor(
 		)
 	)
 	operator fun <T : Any> get(key: String, type: KClass<out T>, parent: FileHandle = dataRoot): T =
-		(read(key, type, parent, cached = true) as? StoredValue.Present)?.value ?: newInstance(type)
+		get(MetaDataKey<T>(key), type, parent)
 
 	/**
 	 * Returns the stored value, saving [type]'s default under [key] first if nothing is stored there yet.
@@ -549,7 +544,6 @@ class MetaData private constructor(
 	 * metadata under a project root - where a modification time that does not advance, from a restored backup or two
 	 * writes inside one filesystem tick, would otherwise pin a stale value for the lifetime of this instance.
 	 */
-	@Suppress("DEPRECATION")
 	fun <T : Any> read(
 		key: MetaDataKey<T>,
 		type: KClass<out T>,
@@ -565,7 +559,7 @@ class MetaData private constructor(
 	): StoredValue<T> {
 		// Resolve before accessing a file. A missing registration is a programming error, never corruption.
 		val format = formats.find<T>(type)
-		val handle = getCachedHandle(key, parent)
+		val handle = cachedHandle(key, parent)
 		val cacheId = cacheId(key, parent)
 		// Answered before the cache is consulted, not after: with no file there is no value, whatever the cache says.
 		// Ordering it the other way let a cache entry win, because a deleted file reports a modification time of zero
@@ -706,9 +700,18 @@ class MetaData private constructor(
 
 	// ---- handles --------------------------------------------------------------------------------------------
 
-	@Suppress("DEPRECATION")
 	fun getCachedHandle(key: MetaDataKey<*>, parent: FileHandle = dataRoot): FileHandle =
-		getCachedHandle(key.name, parent)
+		cachedHandle(key.name, parent)
+
+	private fun cachedHandle(key: String, parent: FileHandle): FileHandle =
+		fileHandleCache.getOrPut(cacheId(key, parent)) {
+			val child = parent.child(key)
+			if (!child.exists() && usesDefaultRoot && parent.path() == dataRoot.path()) {
+				val legacy = Gdx.files.external(GLOBAL_DATA_FOLDER_NAME + key)
+				if (legacy.exists()) return@getOrPut legacy
+			}
+			child
+		}
 
 	@Deprecated(
 		"Use MetaData#getCachedHandle with MetaDataKey. " +
@@ -721,21 +724,11 @@ class MetaData private constructor(
 			"com.badlogic.gdx.files.FileHandle",
 		)
 	)
-	fun getCachedHandle(key: String, parent: FileHandle = dataRoot): FileHandle {
-		val cacheId = cacheId(key, parent)
-		if (!fileHandleCache.containsKey(cacheId)) {
-			var child: FileHandle = parent.child(key)
-			if (!child.exists() && usesDefaultRoot && parent.path() == dataRoot.path()) {
-				val legacy = Gdx.files.external(GLOBAL_DATA_FOLDER_NAME + key)
-				if (legacy.exists()) child = legacy
-			}
-			fileHandleCache.put(cacheId, child)
-		}
-		return fileHandleCache.get(cacheId)
-	}
+	fun getCachedHandle(key: String, parent: FileHandle = dataRoot): FileHandle =
+		cachedHandle(key, parent)
 
-	@Suppress("DEPRECATION")
-	fun has(key: MetaDataKey<*>, fileHandle: FileHandle = dataRoot): Boolean = has(key.name, fileHandle)
+	fun has(key: MetaDataKey<*>, fileHandle: FileHandle = dataRoot): Boolean =
+		storedAt(getCachedHandle(key, fileHandle)) != null
 
 	@Deprecated(
 		"Use MetaData#has with MetaDataKey. " +
@@ -749,7 +742,7 @@ class MetaData private constructor(
 		)
 	)
 	fun has(name: String, fileHandle: FileHandle = dataRoot): Boolean =
-		storedAt(getCachedHandle(name, fileHandle)) != null
+		has(MetaDataKey<Any>(name), fileHandle)
 
 	companion object {
 		/** Requires registered codecs. Failed decodes preserve the original file and block overwrites. */
@@ -784,7 +777,6 @@ class MetaData private constructor(
 @JvmInline
 value class MetaDataKey<T : Any>(val name: String)
 
-@Suppress("DEPRECATION")
 @Deprecated(
 	"Use MetaData#get with MetaDataKey. " +
 		"This method will be made private in a future version. " +
@@ -798,11 +790,10 @@ value class MetaDataKey<T : Any>(val name: String)
 	)
 )
 inline operator fun <reified T : Any> MetaData.get(key: String, parent: FileHandle = dataRoot): T =
-	get(key, T::class, parent)
+	get(MetaDataKey<T>(key), T::class, parent)
 
-@Suppress("DEPRECATION")
 inline operator fun <reified T : Any> MetaData.get(key: MetaDataKey<T>, parent: FileHandle = dataRoot): T =
-	get(key.name, T::class, parent)
+	get(key, T::class, parent)
 
 /**
  * Reads what is stored under [key], saying which of the three outcomes it is.

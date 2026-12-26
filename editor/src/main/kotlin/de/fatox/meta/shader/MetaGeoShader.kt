@@ -36,13 +36,7 @@ class MetaGeoShader(shaderHandle: GLShaderHandle) : MetaGLShader(shaderHandle) {
 		s_normalTex = shaderProgram.getUniformLocation("s_normalTex")
 		emptyNormals = assetProvider["models/empty_n.png"]
 
-		val pixmap = Pixmap(1, 1, Pixmap.Format.RGB888)
-		try {
-			pixmap.drawPixel(0, 0, Color.WHITE.toIntBits())
-			whiteTex = Texture(pixmap)
-		} finally {
-			pixmap.dispose()
-		}
+		whiteTex = createWhiteTexture()
 	}
 
 	override fun begin(camera: Camera, context: RenderContext) {

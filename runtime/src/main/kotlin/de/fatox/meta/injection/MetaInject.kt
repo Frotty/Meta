@@ -4,17 +4,8 @@ import com.badlogic.gdx.utils.GdxRuntimeException
 import kotlin.reflect.KClass
 
 class InjectionKey(val kClass: KClass<*>, val name: String?) {
-	override fun equals(other: Any?): Boolean {
-		if (this === other) return true
-		if (javaClass != other?.javaClass) return false
-
-		other as InjectionKey
-
-		if (kClass != other.kClass) return false
-		if (name != other.name) return false
-
-		return true
-	}
+	override fun equals(other: Any?): Boolean =
+		this === other || (other is InjectionKey && kClass == other.kClass && name == other.name)
 
 	override fun hashCode(): Int = 31 * kClass.hashCode() + (name?.hashCode() ?: 0)
 
@@ -34,13 +25,8 @@ open class MetaInject {
 	@PublishedApi
 	internal fun canonicalName(name: String?): String? = if (name == "default") null else name
 
-	inline fun <reified T : Any> inject(name: String? = null): T {
-		val key = InjectionKey(T::class, canonicalName(name))
-		return singletonCache[key] as T?
-			?: singletons[key]?.invoke()?.also { singletonCache[key] = it } as T?
-			?: providers[key]?.invoke() as T?
-			?: throw GdxRuntimeException("Unknown class: ${T::class.qualifiedName}")
-	}
+	inline fun <reified T : Any> inject(name: String? = null): T =
+		injectOrNull<T>(name) ?: throw GdxRuntimeException("Unknown class: ${T::class.qualifiedName}")
 
 	/**
 	 * Resolves [T] if something bound it, or `null` if nothing did.
