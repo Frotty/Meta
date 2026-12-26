@@ -208,15 +208,6 @@ class MetaGrid(
 	private fun trackWidth(availableWidth: Float, columns: Int): Float =
 		((availableWidth - columnGap * (columns - 1)) / columns).coerceAtLeast(0f)
 
-	private fun preferredHeightAtWidth(actor: Actor, assignedWidth: Float): Float {
-		val layout = actor as? Layout ?: return actor.height
-		if (actor.width != assignedWidth) {
-			actor.width = assignedWidth
-			layout.invalidate()
-		}
-		return layout.prefHeight
-	}
-
 	private fun assignedWidth(actor: Actor, cellWidth: Float): Float = if (horizontalAlign == MetaFlexAlign.STRETCH) {
 		cellWidth
 	} else {
@@ -234,23 +225,9 @@ class MetaGrid(
 		rowTop = rowTop.copyOf(capacity)
 	}
 
-	private fun preferredWidth(actor: Actor): Float = (actor as? Layout)?.prefWidth ?: actor.width
-	private fun minimumHeight(actor: Actor): Float = (actor as? Layout)?.minHeight ?: actor.height
-
 	private companion object {
-		fun alignmentOffset(align: MetaFlexAlign, free: Float): Float = when (align) {
-			MetaFlexAlign.START, MetaFlexAlign.STRETCH -> 0f
-			MetaFlexAlign.CENTER -> free * 0.5f
-			MetaFlexAlign.END -> free
-		}
-
 		fun checkedPositive(value: Float, label: String): Float {
 			require(value.isFinite() && value > 0f) { "$label must be finite and positive" }
-			return value
-		}
-
-		fun checkedNonNegative(value: Float, label: String): Float {
-			require(value.isFinite() && value >= 0f) { "$label must be finite and not negative" }
 			return value
 		}
 	}

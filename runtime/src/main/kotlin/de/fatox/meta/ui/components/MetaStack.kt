@@ -133,34 +133,4 @@ open class MetaStack(
 		}
 		return maximum
 	}
-
-	private fun preferredWidth(actor: Actor): Float = (actor as? Layout)?.prefWidth ?: actor.width
-	private fun preferredHeight(actor: Actor): Float = (actor as? Layout)?.prefHeight ?: actor.height
-	private fun preferredHeightAtWidth(actor: Actor, assignedWidth: Float): Float {
-		val layout = actor as? Layout ?: return actor.height
-		if (actor.width != assignedWidth) {
-			actor.width = assignedWidth
-			layout.invalidate()
-		}
-		return layout.prefHeight
-	}
-
-	private fun minimumWidth(actor: Actor): Float = (actor as? Layout)?.minWidth ?: actor.width
-	private fun minimumHeight(actor: Actor): Float = (actor as? Layout)?.minHeight ?: actor.height
-
-	private companion object {
-		fun alignmentOffset(align: MetaFlexAlign, free: Float, invert: Boolean = false): Float {
-			val offset = when (align) {
-				MetaFlexAlign.START, MetaFlexAlign.STRETCH -> 0f
-				MetaFlexAlign.CENTER -> free * 0.5f
-				MetaFlexAlign.END -> free
-			}
-			return if (invert) free - offset else offset
-		}
-
-		fun checkedNonNegative(value: Float, label: String): Float {
-			require(value.isFinite() && value >= 0f) { "$label must be finite and not negative" }
-			return value
-		}
-	}
 }

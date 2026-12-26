@@ -17,7 +17,7 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
@@ -297,7 +297,7 @@ object ExceptionHandler : Thread.UncaughtExceptionHandler {
 		}
 		Thread({
 			try {
-				val connection = URL(url).openConnection() as HttpURLConnection
+				val connection = URI(url).toURL().openConnection() as HttpURLConnection
 				connection.requestMethod = "POST"
 				connection.connectTimeout = 8_000
 				connection.readTimeout = 8_000
@@ -340,16 +340,17 @@ object ExceptionHandler : Thread.UncaughtExceptionHandler {
 		}
 
 	private fun writeCrashLog(crashFile: File?, crashText: String) {
-		runCatching {
-			if (crashFile == null) return@runCatching
+		if (crashFile == null) return
+		try {
 			crashFile.parentFile?.mkdirs()
 			crashFile.writeText(crashText, StandardCharsets.UTF_8)
+		} catch (_: Throwable) {
+			// A logging failure must never replace the original crash.
 		}
 	}
 
 	private fun crashLogFile(): File? {
-		val appName = appName()
-			val safeAppName = canonicalAppStorageName(appName)
+		val safeAppName = canonicalAppStorageName(appName())
 		val localAppData = System.getenv("LOCALAPPDATA")
 		if (!localAppData.isNullOrBlank()) return File(localAppData, "$safeAppName/logs/crash.log")
 		val userHome = System.getProperty("user.home")

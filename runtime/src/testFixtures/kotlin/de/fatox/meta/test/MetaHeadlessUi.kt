@@ -151,38 +151,14 @@ object MetaHeadlessUi {
 	) {
 		GdxTestEnvironment.ensure()
 		HeadlessGL20.install()
-		// UiControlHelper.activateSelectedActor asks `Gdx.input.isKeyPressed`, not MetaInputProcessor, so a fixture
-		// tracking modifiers privately would leave ctrl+confirm activating a control production leaves alone. Wire the
-		// two together for the lifetime of the install, and restore whatever was there on dispose.
+		// UiControlHelper reads modifiers from Gdx.input. Restore it even if setup fails partway through.
 		previousGdxInput = Gdx.input
-		// Set before anything that can throw, not after everything succeeded. The
-		// first global is already acquired, so from here on teardown has work to do,
-		// and if `dispose()` bailed out because a later step failed, the stub and the
-		// graph would outlive the test that installed them and change every test
-		// after it in the JVM. A failed setup must poison one test, not the run.
 		installed = true
 
 		try {
-			// Cleared first: a leftover graph from a previous test would keep that
-			// test's font provider, and therefore its cached faces at its scale.
-			//
-			// What follows is everything a Meta widget resolves *at construction time*.
-			// Most reach for their font lazily, but a handful resolve eagerly
-			// (`MetaSelectBox` takes a UiControlHelper that way), and a missing eager
-			// dependency is not a degraded widget, it is a GdxRuntimeException before
-			// the tree can be measured at all.
-			//
-			// The input processor is a stub, not the real MetaInput: that constructor
-			// claims `Gdx.input.inputProcessor` and adds a listener to the static
-			// Controllers registry, which is process-wide state a layout harness has no
-			// business taking. It cannot simply be left out either: UiControlHelper's
-			// `init` registers a global processor, so a select box cannot be built
-			// without something answering for the interface. See LayoutOnlyInput.
+			// Start with a fresh graph so cached fonts at a previous test's scale cannot leak in.
 			MetaInject.global(clear = true) {
-				// Platform handlers. Engine code resolves these from the graph rather than from `Meta.instance`,
-				// so a harness that skips Meta.create() must supply them. Registering
-				// the No* implementations here is what lets a consuming game test a screen that plays a sound or
-				// reads display settings without standing up a whole Meta application.
+				// The harness skips Meta.create(), which normally registers platform handlers.
 				singleton<WindowHandler> { NoWindowHandler }
 				singleton<MonitorHandler> { NoMonitorHandler }
 				singleton<SoundHandler> { NoSoundHandler }
@@ -191,13 +167,14 @@ object MetaHeadlessUi {
 				singleton("default") { FontInfo() }
 				singleton<FontProvider>("default", fontProvider)
 				singleton<UIRenderer> { LayoutOnlyRenderer(uiScale, toastManager) }
+				// UiControlHelper needs a processor at construction. Real MetaInput would claim
+				// Gdx.input.inputProcessor and register a process-wide Controllers listener.
 				singleton<MetaInputProcessor> {
 					input().also { processor ->
 						if (processor is DispatchingInput) Gdx.input = HeldKeyInput(processor, previousGdxInput)
 					}
 				}
-				// Owned, not merely registered: UIManager is Disposable, and clearing the graph would otherwise drop a
-				// manager holding stages or reactive scopes without ever calling dispose on it.
+				// Clearing the graph alone would leak the manager's stages and reactive scopes.
 				uiManager?.let { factory -> singleton<UIManager> { factory().also { own(it) } } }
 				singleton { MetaInputDevices() }
 				singleton { MetaUiInputBindings() }
@@ -212,9 +189,7 @@ object MetaHeadlessUi {
 				MetaSkin.initialize(Skin(), installDefaults = false)
 			}
 		} catch (failure: Throwable) {
-			// Roll back rather than leave half a harness standing, and still fail the
-			// test that asked for it.
-			runCatching { dispose() }
+			release { dispose() }
 			throw failure
 		}
 	}
@@ -232,7 +207,7 @@ object MetaHeadlessUi {
 	 */
 	fun refreshFonts(root: Actor) {
 		root.refreshFontsRecursively()
-		runCatching { MetaInject.inject<FontProvider>("default").disposeOrphanedFonts() }
+		release { MetaInject.inject<FontProvider>("default").disposeOrphanedFonts() }
 	}
 
 	/**
@@ -248,17 +223,23 @@ object MetaHeadlessUi {
 		previousGdxInput?.let { Gdx.input = it }
 		previousGdxInput = null
 		// Reverse order: a manager built on a stage goes before the stage it draws through.
-		for (index in owned.indices.reversed()) runCatching { owned[index].dispose() }
+		for (index in owned.indices.reversed()) release { owned[index].dispose() }
 		owned.clear()
 		MetaSkin.dispose()
-		// Resolved rather than remembered: the graph owns them, and a `runCatching` keeps a teardown from failing
-		// over a provider a test never caused to be created.
-		runCatching { MetaInject.inject<FontProvider>("default").dispose() }
-		runCatching { MetaInject.inject<AssetProvider>().dispose() }
+		release { MetaInject.inject<FontProvider>("default").dispose() }
+		release { MetaInject.inject<AssetProvider>().dispose() }
 		MetaInject.global(clear = true) {}
 		HeadlessGL20.uninstall()
 		uiScale.value = 1f
 		installed = false
+	}
+
+	private inline fun release(action: () -> Unit) {
+		try {
+			action()
+		} catch (_: Throwable) {
+			// Continue unwinding partially installed fixtures and preserve the original failure.
+		}
 	}
 }
 

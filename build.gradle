@@ -96,8 +96,20 @@ subprojects {
 		}
 	}
 
+	tasks.withType(JavaCompile).configureEach {
+		options.encoding = 'UTF-8'
+	}
+
 	tasks.withType(Test).configureEach {
+		useJUnitPlatform()
 		jvmArgs rootProject.ext.metaJava25JvmArgs
+	}
+}
+
+configure([project(':runtime'), project(':runtime-desktop'), project(':editor')]) {
+	dependencies {
+		testImplementation "org.junit.jupiter:junit-jupiter:$junitVersion"
+		testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 	}
 }
 

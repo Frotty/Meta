@@ -16,7 +16,6 @@ def reactiveTest = tasks.register('reactiveTest', Test) {
 	description = 'Runs the reactive package tests with JaCoCo instrumentation.'
 	testClassesDirs = sourceSets.test.output.classesDirs
 	classpath = sourceSets.test.runtimeClasspath
-	useJUnitPlatform()
 	filter { includeTestsMatching 'de.fatox.meta.reactive.*' }
 	systemProperty 'reactive.fuzz.start', providers.gradleProperty('reactiveFuzzStart').getOrElse('0')
 	systemProperty 'reactive.fuzz.seeds', providers.gradleProperty('reactiveFuzzSeeds').getOrElse('256')

@@ -358,22 +358,11 @@ open class MetaFlexBox(
 
 	private fun responsiveCrossSize(actor: Actor, assignedMain: Float): Float {
 		val spec = itemSpecs[actor]
-		if (direction == MetaFlexDirection.ROW) {
-			spec?.basisHeight?.let { return it }
-			val layout = actor as? Layout ?: return actor.height
-			if (actor.width != assignedMain) {
-				actor.width = assignedMain
-				layout.invalidate()
-			}
-			return layout.prefHeight
+		return if (direction == MetaFlexDirection.ROW) {
+			spec?.basisHeight ?: preferredHeightAtWidth(actor, assignedMain)
+		} else {
+			spec?.basisWidth ?: preferredWidthAtHeight(actor, assignedMain)
 		}
-		spec?.basisWidth?.let { return it }
-		val layout = actor as? Layout ?: return actor.width
-		if (actor.height != assignedMain) {
-			actor.height = assignedMain
-			layout.invalidate()
-		}
-		return layout.prefWidth
 	}
 
 	private fun measureItems() {
@@ -674,11 +663,6 @@ open class MetaFlexBox(
 		lineGrow = lineGrow.copyOf(lineCapacity)
 	}
 
-	private fun preferredWidth(actor: Actor): Float = (actor as? Layout)?.prefWidth ?: actor.width
-	private fun preferredHeight(actor: Actor): Float = (actor as? Layout)?.prefHeight ?: actor.height
-	private fun minimumWidth(actor: Actor): Float = (actor as? Layout)?.minWidth ?: actor.width
-	private fun minimumHeight(actor: Actor): Float = (actor as? Layout)?.minHeight ?: actor.height
-
 	/** Sets visibility and collapses hidden items out of flex measurement, including their gap. */
 	internal fun setItemVisible(actor: Actor, visible: Boolean) {
 		val participationChanged = if (visible) {
@@ -710,9 +694,5 @@ open class MetaFlexBox(
 
 	private companion object {
 		const val SIZE_EPSILON = 0.001f
-		fun checkedNonNegative(value: Float, label: String): Float {
-			require(value.isFinite() && value >= 0f) { "$label must be finite and not negative" }
-			return value
-		}
 	}
 }

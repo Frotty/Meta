@@ -99,6 +99,10 @@ games must call it before creating the application, because `runtime-desktop` no
 Button and axis codes are SDL's on every platform. `controller.mapping` keeps working, but raw codes saved with
 the old backend need checking.
 
+Check that each packaged target includes the `lwjgl-sdl` native library. If your dependency metadata
+omits the native classifiers, add the matching `runtimeOnly` dependencies from
+[`runtime-desktop/build.gradle`](runtime-desktop/build.gradle) using the same LWJGL version.
+
 `MetaRumble.pulse(controller, heavy, light, milliseconds)` drives the two motors separately. Set
 `MetaRumble.strength` from the player's setting; 0 turns rumble off. A weaker pulse never cuts off a stronger one.
 
@@ -360,7 +364,7 @@ sources without an Android SDK. CI compiles both smoke fixtures and leaves execu
 .\gradlew.bat verifyKotlinIterationSafety verifyNoDuplicateClasses :runtime:compileKotlin :runtime-desktop:compileKotlin :editor:compileKotlin :editor-desktop:compileKotlin
 .\gradlew.bat :runtime:metadataSmokeClasses :editor-desktop:graphicsSmokeClasses
 .\gradlew.bat -p ci/android-consumer :runtime-android:compileKotlin
-.\gradlew.bat :runtime:test :editor:test :runtime:reactiveCoverage
+.\gradlew.bat :runtime:test :runtime-desktop:test :editor:test :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096
 .\gradlew.bat :runtime:perfCheck
 ```
 
