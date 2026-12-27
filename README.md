@@ -249,6 +249,28 @@ defaults. Extend those primitives when a reusable behavior is missing instead of
 
 ### Navigating controls
 
+Use `MetaMenuList` for title and pause screens. A reactive `MetaMenuStyle` sets the type size, colors,
+spacing and alignment. The default marker uses the skin. Supply `marker = { … }` for a fresh actor per row.
+Each row has a full-width hit area, so directional focus visits even a long translation between two short
+labels. The list wraps at the top and bottom by default.
+
+```kotlin
+val choice = intSignal(0)
+val menu = reactiveScope.register(MetaMenuList(
+    entries = computed { listOf(strings["play"], strings["options"], strings["quit"]) },
+    selected = choice,
+    style = { MetaMenuStyle(fontSize = if (compact()) MetaType.TITLE else MetaType.DISPLAY) },
+    onSelect = { choice.intValue = it },
+    onActivate = ::openChoice,
+))
+panel.add(menu)
+menu.takeFocus() // once the panel is visible on the stage
+```
+
+Use `releaseFocus()` when another layer covers the menu and `takeFocus()` when returning.
+For an embedded list, set `confineFocus = false` to keep the surrounding focus context.
+Set `wrapNavigation = false` when vertical navigation should reach neighboring controls.
+
 `MetaScrollPane` fades edges that have more content and keeps the focused control clear of the fade where space
 allows. Wheel input moves the innermost pane first and continues in the parent at the edge. Hold Shift to scroll
 horizontally. Long `MetaMenu` popups scroll within the space available on screen.
@@ -269,6 +291,10 @@ Bind the query in the owning view's reactive scope. A cross-tab entry's `open` c
 and returns its `MetaHighlight` row so Meta can reveal the row and focus its first enabled control.
 
 ### Button prompts
+
+For a saved raw gamepad binding, `MetaInputGlyphs.button(family, mapping, code, fallbackText)` lets a
+loading screen warm the same glyphs that `button(device, code, fallbackText)` resolves during play.
+Both overloads use the pad mapping for face buttons, shoulders, digital triggers, d-pad and menu controls.
 
 `MetaPromptBar` is the floating strip of prompts along the bottom of a game screen. Each entry is one or more
 `MetaInputGlyph`s and a label. The glyphs are Kenney's Input Prompts (CC0, bundled under `ui/prompts/` with a

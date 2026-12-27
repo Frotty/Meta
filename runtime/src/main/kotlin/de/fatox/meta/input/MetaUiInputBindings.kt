@@ -2,6 +2,7 @@ package de.fatox.meta.input
 
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.controllers.Controller
+import com.badlogic.gdx.controllers.ControllerMapping
 import de.fatox.meta.reactive.batch
 import de.fatox.meta.reactive.intSignal
 import java.util.EnumMap
@@ -27,20 +28,19 @@ enum class MetaControllerButton(internal val wireId: String) {
 	DPAD_LEFT("DPAD_LEFT"),
 	DPAD_RIGHT("DPAD_RIGHT");
 
-	fun code(controller: Controller): Int {
-		val mapping = controller.mapping
-		return when (this) {
-			A -> mapping.buttonA
-			B -> mapping.buttonB
-			X -> mapping.buttonX
-			Y -> mapping.buttonY
-			START -> mapping.buttonStart
-			BACK -> mapping.buttonBack
-			DPAD_UP -> mapping.buttonDpadUp
-			DPAD_DOWN -> mapping.buttonDpadDown
-			DPAD_LEFT -> mapping.buttonDpadLeft
-			DPAD_RIGHT -> mapping.buttonDpadRight
-		}
+	fun code(controller: Controller): Int = code(controller.mapping)
+
+	internal fun code(mapping: ControllerMapping): Int = when (this) {
+		A -> mapping.buttonA
+		B -> mapping.buttonB
+		X -> mapping.buttonX
+		Y -> mapping.buttonY
+		START -> mapping.buttonStart
+		BACK -> mapping.buttonBack
+		DPAD_UP -> mapping.buttonDpadUp
+		DPAD_DOWN -> mapping.buttonDpadDown
+		DPAD_LEFT -> mapping.buttonDpadLeft
+		DPAD_RIGHT -> mapping.buttonDpadRight
 	}
 }
 
