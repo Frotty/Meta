@@ -13,6 +13,7 @@ import de.fatox.meta.Cleanup
 import de.fatox.meta.api.extensions.onChange
 import de.fatox.meta.api.extensions.onClick
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
+import de.fatox.meta.reactive.floatSignal
 import de.fatox.meta.ui.MetaSpacing
 import de.fatox.meta.ui.UiControlHelper
 import de.fatox.meta.ui.components.MetaLabel
@@ -32,6 +33,15 @@ abstract class MetaDialog(title: String = "", hasCloseButton: Boolean) :
 	private val uiControlHelper: UiControlHelper by lazyInject()
 	private var ownsDialogCursor = false
 	internal var requestsBackdrop = false
+	private val backdropOpacityState = floatSignal(1f)
+
+	/** Multiplies the standard dimming from 0 (transparent) to 1 (default). The backdrop still blocks input at 0. */
+	var backdropOpacity: Float
+		get() = backdropOpacityState.floatValue
+		set(value) {
+			require(value.isFinite()) { "Backdrop opacity must be finite" }
+			backdropOpacityState.floatValue = value.coerceIn(0f, 1f)
+		}
 
 	/**
 	 * Optional contextual bottom overlay shown above the modal backdrop while this dialog is top-most. This is kept

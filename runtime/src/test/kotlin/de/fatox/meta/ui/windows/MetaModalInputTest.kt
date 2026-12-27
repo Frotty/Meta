@@ -3,7 +3,11 @@ package de.fatox.meta.ui.windows
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.files.FileHandle
+import com.badlogic.gdx.graphics.g2d.Batch
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import com.badlogic.gdx.scenes.scene2d.InputEvent
 import com.badlogic.gdx.scenes.scene2d.Stage
+import com.badlogic.gdx.scenes.scene2d.ui.Image
 import com.badlogic.gdx.utils.viewport.ScreenViewport
 import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.ui.UIManager
@@ -86,6 +90,66 @@ internal class MetaModalInputTest {
 		MetaControllerListener.metaInput = null
 		MetaHeadlessUi.dispose()
 		MetaControllerListener.clearCaptures()
+	}
+
+	@Test
+	fun `live backdrop tint multiplies the draw alpha while a transparent shield still blocks input`() {
+		val prompt = ui.showDialog<Prompt>()
+		val stage = prompt.stage
+		val shield = assertIs<Image>(stage.hit(4f, 4f, true))
+		assertEquals(1f, shield.color.a)
+		stage.keyboardFocus = prompt.contentTable
+		stage.scrollFocus = prompt.contentViewport
+
+		var drawAlpha = -1f
+		val batch = object : Batch by stage.batch {
+			override fun draw(region: TextureRegion, x: Float, y: Float, width: Float, height: Float) {
+				drawAlpha = color.a
+			}
+		}
+		shield.draw(batch, 1f)
+		val normalAlpha = drawAlpha
+		assertTrue(normalAlpha in 0.01f..1f)
+		prompt.backdropOpacity = 0.4f
+		shield.draw(batch, 0.5f)
+		assertEquals(normalAlpha * 0.4f * 0.5f, drawAlpha, 0.001f)
+
+		prompt.backdropOpacity = 0f
+		assertEquals(0f, shield.color.a)
+		assertSame(shield, stage.hit(4f, 4f, true))
+		val press = InputEvent().apply { type = InputEvent.Type.touchDown }
+		shield.fire(press)
+		assertTrue(press.isHandled)
+		assertSame(prompt.contentTable, stage.keyboardFocus)
+		assertSame(prompt.contentViewport, stage.scrollFocus)
+		prompt.close()
+	}
+
+	@Test
+	fun `only the visible backdrop owner controls dimming across stacked dialogs`() {
+		val first = ui.showDialog<Prompt>()
+		val stage = first.stage
+		val shield = assertIs<Image>(stage.hit(4f, 4f, true))
+		first.backdropOpacity = 0.3f
+		val second = ui.showDialog<Prompt>()
+		assertEquals(1f, shield.color.a)
+		first.backdropOpacity = 0.6f
+		assertEquals(1f, shield.color.a)
+		second.backdropOpacity = 0.2f
+		second.isVisible = false
+		assertEquals(0.6f, shield.color.a)
+		second.isVisible = true
+		assertEquals(0.2f, shield.color.a)
+		second.remove()
+		val floating = ui.showDialog<Prompt>(showBackdrop = false)
+		floating.backdropOpacity = 0f
+		assertEquals(0.6f, shield.color.a)
+		first.backdropOpacity = 1f
+		assertEquals(1f, shield.color.a)
+		assertSame(floating, stage.keyboardFocus)
+		first.close()
+		assertNull(shield.stage)
+		floating.close()
 	}
 
 	@Test
