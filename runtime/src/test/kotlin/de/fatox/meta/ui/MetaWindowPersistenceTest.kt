@@ -99,13 +99,48 @@ internal class MetaWindowPersistenceTest {
 		assertEquals(0, ui.currentlyActiveWindows.size)
 	}
 
-	@Test
-	fun `failed window attachment tears down the partial presentation and allows retry`() {
+	private fun useStageRenderer() {
 		MetaInject.global {
 			singleton("default") { SpriteBatch().also { MetaHeadlessUi.own(it) } }
 			singleton<FocusRenderer> { DefaultFocusRenderer() }
 			singleton<UIRenderer> { MetaUIRenderer() }
 		}
+	}
+
+	@Test
+	fun `a displayed dialog fits the resized stage and restores its size when space returns`() {
+		useStageRenderer()
+		windows.registerSingleton {
+			Prompt().apply {
+				setDefaultSize(700f, 540f)
+				contentTable.add().size(300f, 360f)
+			}
+		}
+		val ui = MetaInject.inject<UIManager>()
+		MetaInject.inject<UIRenderer>().uiScale.value = 1f
+		ui.resize(1280, 720)
+		val prompt = ui.showDialog(Prompt::class, true)
+		assertEquals(700f, prompt.width)
+		assertEquals(540f, prompt.height)
+		assertFalse(prompt.contentViewport.isScrollY)
+
+		ui.resize(640, 360)
+		assertTrue(prompt.x >= MetaSpacing.MD && prompt.y >= MetaSpacing.MD)
+		assertEquals(320f, prompt.x + prompt.width / 2f, 0.5f)
+		assertEquals(180f, prompt.y + prompt.height / 2f, 0.5f)
+		assertTrue(prompt.contentViewport.isScrollY)
+		assertSame(prompt, prompt.stage.keyboardFocus)
+
+		ui.resize(1280, 720)
+		assertEquals(700f, prompt.width)
+		assertEquals(540f, prompt.height)
+		assertFalse(prompt.contentViewport.isScrollY)
+		prompt.close()
+	}
+
+	@Test
+	fun `failed window attachment tears down the partial presentation and allows retry`() {
+		useStageRenderer()
 		windows.registerSingleton("retry") { RetryWindow() }
 		val ui = MetaInject.inject<UIManager>()
 		val window = ui.getWindow(RetryWindow::class)

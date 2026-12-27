@@ -251,7 +251,7 @@ class MetaUiManager : UIManager {
 		for(i in 0 until displayedWindows.size) {
 			val window = displayedWindows[i]
 			if (window is MetaDialog) {
-				window.centerWindow()
+				window.fitAndCenterInStage()
 			} else {
 				val name = windowConfig.nameOf(window::class)
 				if (metaHas(name)) metaGet<MetaWindowData>(name)?.set(window, uiRenderer.uiWidth, uiRenderer.uiHeight)
