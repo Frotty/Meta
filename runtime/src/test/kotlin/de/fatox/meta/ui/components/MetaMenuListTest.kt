@@ -13,6 +13,7 @@ import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.injection.MetaInject.Companion.inject
 import de.fatox.meta.input.MetaPlayer
+import de.fatox.meta.reactive.computed
 import de.fatox.meta.reactive.intSignal
 import de.fatox.meta.reactive.signal
 import de.fatox.meta.test.DispatchingInput
@@ -112,6 +113,69 @@ class MetaMenuListTest {
 		press(Keys.ENTER)
 		assertEquals(listOf(0), activations)
 		assertFalse(stage.touchUp(0, 0, 0, Buttons.LEFT))
+	}
+
+	@Test fun `an external selection moves confirm with its marker while the menu owns focus`() {
+		val menu = menu()
+		menu.takeFocus()
+		selected.intValue = 2
+		assertTrue((menu.rowAt(2) as Group).children[0].isVisible)
+		press(Keys.ENTER)
+		assertEquals(listOf(2), activations)
+		assertSame(menu.rowAt(2), focus.focusedActor.value)
+
+		style.value = style().copy(fontType = FontType.REGULAR)
+		menu.pack()
+		selected.intValue = 1
+		input.keyDownFromController(MetaPlayer.ONE, Keys.ENTER)
+		input.keyUpFromController(MetaPlayer.ONE, Keys.ENTER)
+		assertEquals(listOf(2, 1), activations)
+	}
+
+	@Test fun `selection changes respect an embedded cursor and leave other controls and modals alone`() {
+		val menu = menu(confined = false, wrap = false)
+		val other = MetaTextButton("More").apply { setBounds(150f, 50f, 120f, 40f) }
+		stage.addActor(other)
+		focus.focusFirstIn(stage.root, other)
+		selected.intValue = 1
+		assertSame(other, focus.selectedActor)
+		menu.takeFocus()
+		selected.intValue = 2
+		assertSame(menu.rowAt(2), focus.selectedActor)
+		press(Keys.DOWN)
+		assertSame(other, focus.selectedActor)
+
+		menu.takeFocus()
+		val modal = Group()
+		val action = MetaTextButton("Cancel")
+		modal.addActor(action)
+		stage.addActor(modal)
+		focus.setModalFocus(modal, stage.root)
+		focus.focusFirstIn(modal, action)
+		selected.intValue = 0
+		assertSame(action, focus.selectedActor)
+		focus.setModalFocus(null, stage.root)
+		assertSame(menu.rowAt(2), focus.selectedActor)
+		assertEquals(2, selected.peekInt())
+	}
+
+	@Test fun `pointer entry beats the previous choice when another button suppresses the marker`() {
+		val other = MetaTextButton("Other")
+		stage.addActor(other)
+		val menu = MetaMenuList(
+			entries, computed { if (focus.focusedActor() === other) -1 else selected.intValue },
+			onSelect = { selected.intValue = it; selections.add(it) }, onActivate = {},
+		)
+		stage.addActor(menu)
+		menu.pack()
+		menu.focusRow(2)
+		focus.selectedActor = other
+		assertFalse((menu.rowAt(2) as Group).children[0].isVisible)
+		menu.rowAt(0).fire(InputEvent().apply { type = InputEvent.Type.enter; pointer = -1 })
+		assertSame(menu.rowAt(0), focus.selectedActor)
+		assertEquals(listOf(2, 0), selections)
+		assertEquals(0, selected.peekInt())
+		assertTrue((menu.rowAt(0) as Group).children[0].isVisible)
 	}
 
 	@Test fun `responsive type and translations preserve live rows and reserve the marker gutter`() {

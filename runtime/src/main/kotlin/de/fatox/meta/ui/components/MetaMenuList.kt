@@ -41,7 +41,8 @@ data class MetaMenuStyle(
 
 /**
  * A vertical game menu. The screen owns [selected] and writes it from [onSelect]. Pointer entry, clicks
- * and directional input share the same cursor. [onActivate] receives a row index on click or confirm.
+ * and directional input share the same cursor. Changing [selected] moves that cursor only when a row
+ * already owns focus. [onActivate] receives a row index on click or confirm.
  *
  * [style] can read responsive values. Supply a fresh [marker] per row to use game art. [rowName] assigns
  * stable actor names independent of translated labels. Call [takeFocus] when opening the menu and
@@ -64,6 +65,7 @@ open class MetaMenuList(
 	private val appearance = computed(compute = style)
 	private var appliedStyle: MetaMenuStyle? = null
 	private var bindings: ReactiveScope? = null
+	private var reportedRow: MenuRow? = null
 	private var disposed = false
 
 	init {
@@ -89,8 +91,9 @@ open class MetaMenuList(
 		}
 		scope.effect("MetaMenuList.selection") { applySelection(selected(), enabled?.value != false) }
 		scope.subscribe(controls.focusedActor) {
-			val focused = controls.focusedActor.value as? MenuRow ?: return@subscribe
-			if (focused.parent === this) onSelect(focused.index)
+			val focused = controls.focusedActor.value as? MenuRow
+			reportedRow = focused?.takeIf { it.parent === this }
+			reportedRow?.let { onSelect(it.index) }
 		}
 	}
 
@@ -160,12 +163,23 @@ open class MetaMenuList(
 			row.indicator.isVisible = index == active
 			row.label.color.set(if (index == active && available) current.selectedColor else current.textColor)
 		}
-		if (!available) releaseFocus()
+		if (!available) {
+			releaseFocus()
+			return
+		}
+		// A selection derived from focus can change before onSelect receives an incoming pointer or
+		// navigation event. Only move a cursor already delivered to the owner, keeping its focus root.
+		val cursor = reportedRow ?: return
+		if (controls.selectedActor === cursor && cursor.index != active) {
+			val next = availableRow(active) ?: return
+			controls.selectedActor = next
+		}
 	}
 
 	private fun unbind() {
 		bindings?.dispose()
 		bindings = null
+		reportedRow = null
 		releaseFocus()
 	}
 
