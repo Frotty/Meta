@@ -15,34 +15,13 @@ are arguments *against* moving.
 
 ## 1. A menu-shaped focusable row
 
-**In the game:** `MenuList` + `MenuRow`: a vertical list of choices with an
-accent marker on the focused row. `MenuRow` implements `MetaFocusable` purely to
-become navigable and to suppress `DefaultFocusRenderer`'s ring, and carries one
-`ClickListener` so that confirm (which `UiControlHelper` synthesises as a click),
-a real click, and a hover all land in one place.
-
-**Why it is generic:** every game with a title screen writes this. The pieces it
-needs from Meta already exist; what is missing is the *shape*.
-
-**Why `MetaActionList` was not used:** its rows are tool-style: fixed
-COMPACT/COMFORTABLE densities of 32 and 44 logical pixels, `MetaType.BODY` text,
-button chrome. Right for an editor panel, wrong for a menu read from a couch,
-where a row is 44px of *type* on a 4K display. That is a real gap rather than a
-missed reuse, so the extension is a second list widget, not a change to that one.
-
-**Open question:** whether the marker belongs to the widget or to the consumer.
-BabSky's is a `SolidRect` in the game's accent colour, tinted from three states
-(focused-and-enabled, focused-and-disabled, neither). A Meta version probably
-wants that as a skin role.
+**Implemented** in [`MetaMenuList`](../README.md#navigating-controls). The runtime owns the cursor,
+activation, wrap behavior and marker placement. BabSky and OxRox can supply their own responsive
+typography and marker art. A route indicator that persists independently of focus belongs to the screen.
 
 **Playground prototype:** Open **Window → Couch menu rows** in the UI playground to try a
 skin-backed focus marker with 32- and 48-unit text and independent row heights. The marker follows
 `UiControlHelper.focusedActor` and reserves its layout space even when hidden.
-
-Keep the prototype in the playground. BabSky's marker shows the transient menu cursor and its
-row sizing follows the viewport. OxRox's `SidebarDestination` marker shows the current route
-independently of focus, and its compact icon rows already use Meta buttons. Revisit a runtime widget
-when a second game needs the same focus and sizing behavior as BabSky.
 
 ## 2. Custom focus rendering in headless tests
 

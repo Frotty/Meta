@@ -1,6 +1,7 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.controllers.ControllerMapping
 import de.fatox.meta.input.MetaControllerButton
 import de.fatox.meta.input.MetaInputDevice
 
@@ -69,16 +70,23 @@ object MetaInputGlyphs {
 
 	/** Resolves a raw button through the active pad's mapping, with a label for unmapped controls. */
 	fun button(device: MetaInputDevice.Gamepad, code: Int, fallbackText: String = "Button $code"): MetaInputGlyph {
+		if (code < 0) return MetaInputGlyph(setOf(device.family), "", fallbackText)
+		return button(device.family, device.controller.mapping, code, fallbackText)
+	}
+
+	/** Use a known pad mapping when preparing prompts independently of the active input device. */
+	fun button(family: MetaPadFamily, mapping: ControllerMapping, code: Int, fallbackText: String = "Button $code"): MetaInputGlyph {
 		if (code >= 0) {
 			for (index in MetaControllerButton.entries.indices) {
 				val button = MetaControllerButton.entries[index]
-				if (button.code(device.controller) == code) return button(device.family, button)
+				if (button.code(mapping) == code) return button(family, button)
 			}
-			val mapping = device.controller.mapping
-			if (code == mapping.buttonL1) return trigger(device.family, right = false, shoulder = true)
-			if (code == mapping.buttonR1) return trigger(device.family, right = true, shoulder = true)
+			if (code == mapping.buttonL1) return trigger(family, right = false, shoulder = true)
+			if (code == mapping.buttonR1) return trigger(family, right = true, shoulder = true)
+			if (code == mapping.buttonL2) return trigger(family, right = false)
+			if (code == mapping.buttonR2) return trigger(family, right = true)
 		}
-		return MetaInputGlyph(setOf(device.family), "", fallbackText)
+		return MetaInputGlyph(setOf(family), "", fallbackText)
 	}
 
 	fun face(family: MetaPadFamily, button: MetaFaceButton): MetaInputGlyph {

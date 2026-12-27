@@ -1,6 +1,8 @@
 package de.fatox.meta.perf
 
 import com.badlogic.gdx.scenes.scene2d.Stage
+import de.fatox.meta.reactive.intSignal
+import de.fatox.meta.reactive.signal
 import de.fatox.meta.test.AllocationProbe
 import de.fatox.meta.test.GlCallRecorder
 import de.fatox.meta.test.MetaHeadlessUi
@@ -12,6 +14,7 @@ import de.fatox.meta.ui.MetaType
 import de.fatox.meta.ui.components.MetaCheckBox
 import de.fatox.meta.ui.components.MetaColorRampSlider
 import de.fatox.meta.ui.components.MetaLabel
+import de.fatox.meta.ui.components.MetaMenuList
 import de.fatox.meta.ui.components.MetaSegmentedMeter
 import de.fatox.meta.ui.components.MetaTextButton
 import de.fatox.meta.ui.components.MetaTextField
@@ -71,6 +74,35 @@ class FrameBudgetTest {
 		// Draw once before measuring: the first frame rasterizes glyphs into the font atlas, which is startup cost
 		// rather than steady state, and counting it would measure the wrong thing.
 		repeat(WARM_FRAMES) { stage.draw() }
+	}
+
+	@Test
+	fun `a game menu can move the selection and redraw without allocating`() {
+		assumeTrue(AllocationProbe.isSupported)
+		val stage = toastStage()
+		val selected = intSignal(0)
+		val menu = MetaMenuList(
+			signal(listOf("Continue", "New Game", "Settings", "Quit")),
+			selected, onSelect = { selected.intValue = it }, onActivate = {},
+		)
+		stage.addActor(menu)
+		menu.pack()
+		fun frame() {
+			selected.intValue = (selected.peekInt() + 1) % 4
+			stage.act(FRAME)
+			stage.draw()
+		}
+		repeat(WARM_FRAMES) { frame() }
+		val counts = GlCallRecorder.record { frame() }
+		NoOpGL20.install()
+		try {
+			val bytes = AllocationProbe.measure(ALLOC_WARMUP, ALLOC_ITERATIONS) { frame() }
+			assertTrue(bytes == 0L) { "Menu selection and redraw allocated $bytes bytes per frame" }
+			assertTrue(counts.drawCalls in 1..3) { counts.toString() }
+		} finally {
+			NoOpGL20.uninstall()
+			menu.dispose()
+		}
 	}
 
 	@Test

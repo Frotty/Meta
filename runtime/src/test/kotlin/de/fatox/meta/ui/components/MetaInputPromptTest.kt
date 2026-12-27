@@ -1,6 +1,8 @@
 package de.fatox.meta.ui.components
 
 import com.badlogic.gdx.Input
+import com.badlogic.gdx.controllers.Controller
+import com.badlogic.gdx.controllers.ControllerMapping
 import com.badlogic.gdx.graphics.g2d.Batch
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.scenes.scene2d.Group
@@ -11,6 +13,7 @@ import com.badlogic.gdx.utils.viewport.ScreenViewport
 import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.physicalPixelsPerStageUnit
 import de.fatox.meta.input.MetaControllerButton
+import de.fatox.meta.input.MetaControllerCaptureTest.FakeController
 import de.fatox.meta.input.MetaInputDevice
 import de.fatox.meta.input.MetaUiAction
 import de.fatox.meta.input.MetaUiInputBindings
@@ -74,6 +77,32 @@ class MetaInputPromptTest {
 			}
 		}
 		assertDrawn(MetaInputGlyphs.arrowsVertical())
+	}
+
+	@Test
+	fun `a raw binding resolves through the supplied mapping for both prewarmed and live prompts`() {
+		val device = MetaInputDevice.Gamepad(FakeController(), MetaPadFamily.PLAYSTATION)
+		val mapping = device.controller.mapping
+		fun check(code: Int, expected: MetaInputGlyph) {
+			assertEquals(expected, MetaInputGlyphs.button(device.family, mapping, code, "Taste $code"))
+			assertEquals(expected, MetaInputGlyphs.button(device, code, "Taste $code"))
+		}
+		check(mapping.buttonX, MetaInputGlyphs.face(device.family, MetaFaceButton.WEST))
+		check(mapping.buttonL1, MetaInputGlyphs.trigger(device.family, right = false, shoulder = true))
+		check(mapping.buttonR1, MetaInputGlyphs.trigger(device.family, right = true, shoulder = true))
+		check(mapping.buttonL2, MetaInputGlyphs.trigger(device.family, right = false))
+		check(mapping.buttonR2, MetaInputGlyphs.trigger(device.family, right = true))
+		check(99, MetaInputGlyph(MetaGlyphSet.PLAYSTATION, "", "Taste 99"))
+		check(-1, MetaInputGlyph(MetaGlyphSet.PLAYSTATION, "", "Taste -1"))
+	}
+
+	@Test
+	fun `an unbound prompt can be shown after the pad disconnects`() {
+		val disconnected = object : Controller by FakeController() {
+			override fun getMapping(): ControllerMapping = error("No mapping after disconnect")
+		}
+		val pad = MetaInputDevice.Gamepad(disconnected, MetaPadFamily.XBOX)
+		assertEquals("Unbound", MetaInputGlyphs.button(pad, -1, "Unbound").text)
 	}
 
 	@Test

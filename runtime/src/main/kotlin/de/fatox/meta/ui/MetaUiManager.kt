@@ -54,6 +54,7 @@ import de.fatox.meta.reactive.ReactiveValue
 import de.fatox.meta.reactive.booleanSignal
 import de.fatox.meta.reactive.effect
 import de.fatox.meta.reactive.intSignal
+import de.fatox.meta.reactive.onCleanup
 import de.fatox.meta.reactive.subscribe
 import de.fatox.meta.ui.components.MetaMenuBar
 import de.fatox.meta.ui.components.MetaTooltip
@@ -143,6 +144,9 @@ class MetaUiManager : UIManager {
 		val top = visibleDialog(backdropOnly = true)
 		val topStage = top?.stage
 		if (top != null && topStage != null) {
+			// Bind tint separately so changing it never moves the input shield or reassigns focus.
+			val tint = effect("dialog backdrop opacity") { backdrop.color.a = top.backdropOpacity }
+			onCleanup { tint.dispose() }
 			top.toFront()
 			backdrop.setSize(topStage.width, topStage.height) // UI units (stage world), not physical pixels
 			backdrop.remove()
@@ -251,7 +255,7 @@ class MetaUiManager : UIManager {
 		for(i in 0 until displayedWindows.size) {
 			val window = displayedWindows[i]
 			if (window is MetaDialog) {
-				window.centerWindow()
+				window.fitAndCenterInStage()
 			} else {
 				val name = windowConfig.nameOf(window::class)
 				if (metaHas(name)) metaGet<MetaWindowData>(name)?.set(window, uiRenderer.uiWidth, uiRenderer.uiHeight)
