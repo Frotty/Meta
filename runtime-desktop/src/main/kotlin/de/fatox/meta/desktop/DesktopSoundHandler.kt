@@ -5,6 +5,7 @@ import com.badlogic.gdx.audio.Sound
 import com.badlogic.gdx.backends.lwjgl3.audio.OpenALLwjgl3Audio
 import com.badlogic.gdx.backends.lwjgl3.audio.OpenALSound
 import de.fatox.meta.api.SoundHandler
+import org.lwjgl.openal.ALC10.alcGetCurrentContext
 
 class DesktopSoundHandler : SoundHandler {
 	private var audio: OpenALLwjgl3Audio? = null
@@ -17,6 +18,9 @@ class DesktopSoundHandler : SoundHandler {
 		if (sound !is OpenALSound) return
 		val currentAudio = Gdx.audio as? OpenALLwjgl3Audio ?: return
 		if (currentAudio !== audio) {
+			// Without a device, libGDX returns sound id 0 but never initializes its source map.
+			// Zero is also the first valid playback id, so check the context before accepting this backend.
+			if (alcGetCurrentContext() == 0L) return
 			// Effects belong to the context that created them, and it is gone together with its audio.
 			audio = currentAudio
 			muffler = null
