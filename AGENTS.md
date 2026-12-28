@@ -162,6 +162,9 @@ The lexical check accepts index and range loops regardless of collection type. K
 - The runtime targets Java 25. See `gradle.properties` for dependency pins and the Gradle wrapper for the build version.
   Keep the Jenkins Gradle image in `ci/Dockerfile` aligned with the wrapper.
 
+For platform changes, follow [platform failure checks](PLATFORM_TESTS.md). Include the negative case,
+its CI registration and any remaining hardware gaps in the PR.
+
 Minimum runtime gates:
 
 ```powershell

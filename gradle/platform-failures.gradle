@@ -1,0 +1,81 @@
+// Verify the JUnit output of the actual CI suites, including restored Gradle test results.
+// Pin individual cases so an unrelated passing method in the same class cannot mask a deletion.
+def platformChecks = [
+	'runtime:test': [
+		'de.fatox.meta.assets.MetaDataTest': [
+			'autosave reports a blocked directory while explicit saves still throw',
+			'settings stay live during a write failure and the next update persists',
+		],
+	],
+	'runtime-desktop:test': [
+		'de.fatox.meta.desktop.DesktopSoundHandlerTest': ['muffling silent playback without an output device skips source lookup'],
+		'de.fatox.meta.desktop.OpenALMufflerTest': ['a source taken over by another sound is released while it plays'],
+		'de.fatox.meta.desktop.SdlDisconnectTest': ['a removed virtual gamepad releases its native handle and disappears from polling'],
+		'de.fatox.meta.desktop.DesktopDisplayFailureTest': [
+			'before window creation geometry and scale stay usable',
+			'without the optional ANGLE runtime the fallback replaces stale GL33 shader prefixes',
+		],
+	],
+	'runtime-desktop:audioContextTest': [
+		'de.fatox.meta.desktop.OpenALContextFailureTest': ['muffling survives context loss teardown and a fresh backend with the same playback id'],
+	],
+]
+
+def registerGate = { String name, Map checks ->
+	def reports = [:]
+	checks.each { suite, classes ->
+		def (module, taskName) = suite.split(':')
+		def output = project(":$module").layout.buildDirectory.dir("test-results/$taskName")
+		classes.each { type, cases ->
+			reports[output.get().file("TEST-${type}.xml").asFile] = cases
+		}
+	}
+	tasks.register(name) {
+		group = 'verification'
+		description = 'Require successful platform failure regressions in the corresponding JUnit suites.'
+		dependsOn checks.keySet().collect { ":$it" }
+		doLast {
+			reports.each { report, cases ->
+				if (!report.isFile()) throw new GradleException("Missing platform failure report: $report")
+				def results = new groovy.xml.XmlSlurper().parse(report).testcase
+				cases.each { expected ->
+					def matches = results.findAll { it.@name.text().tokenize('(').first() == expected }
+					if (!matches.size() || matches.any { it.skipped.size() || it.failure.size() || it.error.size() }) {
+						throw new GradleException("Missing, skipped or failed in ${report.name}: $expected")
+					}
+					logger.lifecycle("Verified: $expected")
+				}
+			}
+		}
+	}
+}
+registerGate('platformFailureTest', platformChecks)
+
+// Freeze the original inventory. New adapters must name a regression in the checked suites.
+// Existing adapters still need review for changed calls, ownership and failure states.
+def platformSources = files(fileTree('runtime/src/main') { include '**/*.kt', '**/*.java' },
+	fileTree('runtime-desktop/src/main') { include '**/*.kt', '**/*.java' },
+	fileTree('editor/src/main') { include '**/*.kt', '**/*.java' },
+	fileTree('editor-desktop/src/main') { include '**/*.kt', '**/*.java' })
+def baseline = file('gradle/platform-baseline.txt')
+def sourceRoot = rootDir
+def adapterTests = [:] // Repository-relative path -> fully qualified class in platformChecks
+def checkedClasses = platformChecks.values().collectMany { it.keySet().toList() }
+
+tasks.register('verifyPlatformAdapters') {
+	group = 'verification'
+	inputs.files(platformSources, baseline)
+	doLast {
+		def known = baseline.readLines('UTF-8').toSet()
+		def boundary = ~/(?m)^\s*import\s+(org\.lwjgl\.|com\.sun\.jna\.|com\.badlogic\.gdx\.backends\.lwjgl3\.|com\.codedisaster\.steamworks\.SteamAPI)|\b(System\.load(Library)?|sendHttpRequest)\s*\(/
+		platformSources.each { source ->
+			def path = sourceRoot.toPath().relativize(source.toPath()).toString().replace(File.separator, '/')
+			if (!known.contains(path) && (source.getText('UTF-8') =~ boundary).find()) {
+				if (!checkedClasses.contains(adapterTests[path])) {
+					throw new GradleException("Register a required failure test for $path in gradle/platform-failures.gradle")
+				}
+			}
+		}
+	}
+}
+tasks.named('platformFailureTest') { dependsOn 'verifyPlatformAdapters' }

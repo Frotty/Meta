@@ -3,7 +3,17 @@ eclipse.project.name = appName + '-runtime-desktop'
 test {
 	// Force libGDX's no-device fallback on every host. OpenAL Soft loopback remains available.
 	environment 'ALSOFT_DRIVERS', 'unavailable'
+	exclude '**/OpenALContextFailureTest.class'
 }
+
+// OpenAL Soft reads its driver list once per process. The null driver gives us a live, silent device.
+def contextTest = tasks.register('audioContextTest', Test) {
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	include '**/OpenALContextFailureTest.class'
+	environment 'ALSOFT_DRIVERS', 'null'
+}
+check.dependsOn contextTest
 
 dependencies {
 	api project(":runtime")

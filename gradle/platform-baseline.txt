@@ -1,0 +1,9 @@
+editor-desktop/src/main/kotlin/de/fatox/meta/desktop/MetaDesktopLauncher.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/DesktopGraphicsHandler.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/DesktopMonitorHandler.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/DesktopSoundHandler.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/DesktopWindowHandler.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/MetaDesktopAudio.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/MetaDesktopGraphics.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/OpenALMuffler.kt
+runtime-desktop/src/main/kotlin/de/fatox/meta/desktop/SdlControllerManager.kt

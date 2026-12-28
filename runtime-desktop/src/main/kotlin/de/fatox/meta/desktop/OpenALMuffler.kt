@@ -89,6 +89,8 @@ internal class OpenALMuffler(private val playbacks: PlaybackIds) {
 		alSource3i(source, AL_AUXILIARY_SEND_FILTER, slot, 0, filter)
 	}
 
+	val hasSources: Boolean get() = sources.size > 0
+
 	fun releaseFinished() {
 		for (index in sources.size - 1 downTo 0) {
 			val source = sources[index]
