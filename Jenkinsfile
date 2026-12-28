@@ -48,7 +48,7 @@ pipeline {
             steps { sh 'gradle -p ci/android-consumer :runtime-android:compileKotlin --no-daemon --stacktrace' }
         }
         stage('Tests') {
-            steps { sh 'gradle :runtime:test :runtime-desktop:test :editor:test :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096 --no-daemon --stacktrace' }
+            steps { sh 'gradle platformFailureTest :editor:test :runtime:reactiveCoverage -PreactiveFuzzSeeds=4096 --no-daemon --stacktrace' }
         }
         stage('Frame budgets') {
             steps { sh 'gradle :runtime:perfCheck --no-daemon --stacktrace' }
@@ -75,7 +75,7 @@ pipeline {
     }
     post {
         always {
-            junit allowEmptyResults: true, testResults: '**/build/test-results/test/*.xml,**/build/test-results/perfCheck/*.xml'
+            junit allowEmptyResults: true, testResults: '**/build/test-results/test/*.xml,**/build/test-results/audioContextTest/*.xml,**/build/test-results/perfCheck/*.xml'
         }
         failure {
             archiveArtifacts allowEmptyArchive: true, artifacts: '**/build/reports/tests/**,runtime/build/reports/jacoco/**'
