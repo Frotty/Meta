@@ -1,5 +1,10 @@
 eclipse.project.name = appName + '-runtime-desktop'
 
+test {
+	// Force libGDX's no-device fallback on every host. OpenAL Soft loopback remains available.
+	environment 'ALSOFT_DRIVERS', 'unavailable'
+}
+
 dependencies {
 	api project(":runtime")
 	api "com.badlogicgames.gdx:gdx:$gdxVersion"
