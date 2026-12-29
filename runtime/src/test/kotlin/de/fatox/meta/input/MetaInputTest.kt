@@ -26,6 +26,22 @@ class MetaInputTest {
 	}
 
 	@Test
+	fun `external controller hosts still route and release keyboard input`() {
+		val host = MetaInput.withExternalControllers()
+		val events = mutableListOf<Int>()
+		val handler = object : InputAdapter() {
+			override fun keyDown(keycode: Int) = events.add(keycode)
+			override fun keyUp(keycode: Int) = events.add(-keycode)
+		}
+		host.addScreenInputProcessor(handler)
+		host.keyDown(Input.Keys.SPACE)
+		host.keyUp(Input.Keys.SPACE)
+		host.changeScreen()
+		host.keyDown(Input.Keys.SPACE)
+		assertEquals(listOf(Input.Keys.SPACE, -Input.Keys.SPACE), events)
+	}
+
+	@Test
 	fun `a cancelled touch reaches stage listeners as a focus cancellation`() {
 		MetaHeadlessUi.install()
 		try {

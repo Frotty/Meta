@@ -53,6 +53,7 @@ internal object MetaInputGlyphFaces {
 
 	private fun face(set: MetaGlyphSet): Face = faces.getOrPut(set) {
 		work++
+		MetaSkin.releasePromptFaces = ::dispose
 		Face(set)
 	}
 
