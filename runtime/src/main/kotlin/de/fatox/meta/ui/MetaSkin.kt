@@ -103,6 +103,8 @@ object MetaSkin {
 	private const val ICON_PIXMAP_SIZE = ICON_SIZE * ICON_PIXMAP_SCALE
 	private const val LOADING_RING_PIXMAP_SIZE = 64
 	private const val NANOS_PER_MILLI = 1_000_000L
+	// Register native prompt cleanup only when opened. Portable hosts need no FreeType linkage.
+	internal var releasePromptFaces: (() -> Unit)? = null
 	private var activeSkin: Skin? = null
 	private var packer: PixmapPacker? = null
 	private var atlasGeneration = 0
@@ -332,7 +334,8 @@ object MetaSkin {
 
 	fun dispose() {
 		// The prompt faces live beside the skin rather than on its atlas, and go with it.
-		MetaInputGlyphFaces.dispose()
+		releasePromptFaces?.invoke()
+		releasePromptFaces = null
 		installActions?.clear()
 		installActions = null
 		installCursor = 0

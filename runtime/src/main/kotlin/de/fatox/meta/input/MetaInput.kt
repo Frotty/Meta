@@ -11,7 +11,14 @@ import de.fatox.meta.api.MetaInputProcessor
 import de.fatox.meta.api.extensions.forEachEntryReentrant
 import de.fatox.meta.api.extensions.getOrPut
 
-class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaInputDevices()) : MetaInputProcessor {
+class MetaInput private constructor(val devices: MetaInputDevices, install: (MetaInput) -> Unit) : MetaInputProcessor {
+	@JvmOverloads
+	constructor(devices: MetaInputDevices = MetaInputDevices()) : this(devices, { MetaControllerListener.install(it) })
+
+	companion object {
+		/** Hosts such as TeaVM poll their own gamepads and have no native controller manager. */
+		fun withExternalControllers(devices: MetaInputDevices = MetaInputDevices()) = MetaInput(devices) {}
+	}
 	private val globalKeyListeners = IntMap<SnapshotArray<KeyListener>>()
 	private val screenKeyListeners = IntMap<SnapshotArray<KeyListener>>()
 	private val globalProcessors = SnapshotArray.with<InputProcessor>()
@@ -57,7 +64,7 @@ class MetaInput @JvmOverloads constructor(val devices: MetaInputDevices = MetaIn
 
 	init {
 		Gdx.input.inputProcessor = this
-		MetaControllerListener.install(this)
+		install(this)
 	}
 
 	override fun changeScreen() {

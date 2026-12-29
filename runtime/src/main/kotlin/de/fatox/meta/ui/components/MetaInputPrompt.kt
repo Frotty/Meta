@@ -13,6 +13,7 @@ import de.fatox.meta.api.graphics.FontType
 import de.fatox.meta.api.graphics.physicalPixelsPerStageUnit
 import de.fatox.meta.api.graphics.physicalPixelsPerUnit
 import de.fatox.meta.api.graphics.snapToPhysicalPixel
+import de.fatox.meta.injection.MetaInject.Companion.injectOrNull
 import de.fatox.meta.injection.MetaInject.Companion.lazyInject
 import de.fatox.meta.ui.FontGenerationTracker
 import de.fatox.meta.ui.FontRefreshable
@@ -63,10 +64,13 @@ class MetaInputPrompt @JvmOverloads constructor(
 		 */
 		@JvmStatic
 		fun prewarm(glyphs: List<MetaInputGlyph>, fontSize: Int, physicalPixelsPerUnit: Float) {
+			val provider = injectOrNull<FontProvider>()
 			val cellPixels = cellPixels(fontSize, physicalPixelsPerUnit)
 			for (i in glyphs.indices) {
 				val glyph = glyphs[i]
-				if (glyph.name.isNotEmpty()) MetaInputGlyphFaces.region(glyph.set, glyph.name, cellPixels)
+				if (glyph.name.isEmpty()) continue
+				if (provider != null) provider.promptGlyph(glyph, cellPixels)
+				else MetaInputGlyphFaces.region(glyph.set, glyph.name, cellPixels)
 			}
 		}
 
@@ -190,11 +194,11 @@ class MetaInputPrompt @JvmOverloads constructor(
 		batch: Batch, glyph: MetaInputGlyph,
 		x: Float, y: Float, c: Float, cellPixels: Int, alpha: Float,
 	) {
-		val region = MetaInputGlyphFaces.region(glyph.set, glyph.name, cellPixels) ?: return
-		// The bitmap is the glyph's ink, rasterized for this cell: drawn at its own pixel size it is 1:1, and centred
-		// in the cell it keeps Kenney's wide-and-short keys (Space, Shift) level with the square ones beside them.
-		val w = region.regionWidth / ppu
-		val h = region.regionHeight / ppu
+		val region = fontProvider.promptGlyph(glyph, cellPixels) ?: return
+		// Native faces rasterize at the target size. A pre-baked face scales its nominal cell to fit.
+		val cell = fontProvider.promptCellPixels
+		val w = if (cell == 0) region.regionWidth / ppu else region.regionWidth * c / cell
+		val h = if (cell == 0) region.regionHeight / ppu else region.regionHeight * c / cell
 		val gx = x + px((c - w) * 0.5f)
 		val gy = y + px((c - h) * 0.5f)
 		batch.setColor(glyphColor.r, glyphColor.g, glyphColor.b, glyphColor.a * alpha)

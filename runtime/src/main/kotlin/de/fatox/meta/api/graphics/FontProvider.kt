@@ -1,8 +1,19 @@
 package de.fatox.meta.api.graphics
 
 import com.badlogic.gdx.graphics.g2d.BitmapFont
+import com.badlogic.gdx.graphics.g2d.TextureRegion
+import de.fatox.meta.ui.MetaInputGlyphFaces
+import de.fatox.meta.ui.components.MetaInputGlyph
 
 interface FontProvider {
+	/** Nominal cell size of a pre-baked Kenney prompt atlas, or zero for native pixel-sized glyphs. */
+	val promptCellPixels: Int get() = 0
+
+	/** Borrowed until the next call. Hosts without FreeType can supply their own pre-baked regions. */
+	fun promptGlyph(glyph: MetaInputGlyph, cellPixels: Int): TextureRegion? =
+		MetaInputGlyphFaces.region(glyph.set, glyph.name, cellPixels)
+
+
 	fun getFont(size: Int, type: FontType): BitmapFont
 
 	fun write(x: Float, y: Float, text: String, size: Int, type: FontType)
